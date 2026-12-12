@@ -168,3 +168,22 @@ test("affichage : une forme ajoutée en fin ne prend que le dernier facteur", ()
   assert.equal(equations(m, "R")[0],
     "\\frac{dR}{dt} = r\\,R\\,\\left(1 - \\frac{R}{R_{max}}\\right)\\,\\frac{R}{R + R_{max}} - C");
 });
+
+test("saisie : opérateurs usuels", () => {
+  const m = scenario(5);
+  const L = loopOf(m, "R");
+  const ref = equations(m, "R")[0];
+  for (const v of ["r*R*(1-R/R_max)", "r.R.(1 - R/Rmax)", "r R [1 - R/R_max]", "r × R × (1 − R ÷ R_max)", "r·R·(1-R/R_max)"]) {
+    setExpr(m, L, v);
+    assert.equal(equations(m, "R")[0], ref, v);
+  }
+  setExpr(m, L, "r R**2 / R_max");
+  assert.equal(parseLink(m, L).err, undefined);
+  assert.match(equations(m, "R")[0], /\{R\}\^\{2\}/);
+  setExpr(m, L, "0.05 R + .5 r + 1,5 r");
+  assert.equal(parseLink(m, L).err, undefined);
+  setExpr(m, L, "r R exp(-R/R_max) + sqrt(R) ln(R) abs(R)");
+  assert.equal(parseLink(m, L).err, undefined);
+  setExpr(m, L, "r exp R");
+  assert.match(parseLink(m, L).err, /exp/);
+});

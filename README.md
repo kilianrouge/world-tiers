@@ -58,5 +58,5 @@ KaTeX et la police Fira Sans sont chargés depuis jsDelivr.
 
 Chaque flèche apporte un terme à l'équation différentielle de sa cible (dX/dt = somme des termes).
 On l'écrit au clavier dans le panneau de la flèche (« r R (1 - R/R_max) », « -C », « C/R dR/dt ») ;
-l'autocomplétion propose les briques reliées à la flèche. Les formes usuelles (croissance, frein
-logistique, saturation) insèrent des cases où l'on glisse les symboles.
+l'autocomplétion propose les briques reliées à la flèche. Opérateurs : + - * / ^ ** . ( ) [ ],
+multiplication implicite (espace), fonctions exp, ln, sqrt, abs. La barre devient rouge si le terme est invalide.

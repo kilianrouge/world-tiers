@@ -32,6 +32,17 @@ export function vocabulary(syms, ders = []) {
   return out;
 }
 
+// Fonctions usuelles : ln et log sont le logarithme naturel.
+const FONCTIONS = {
+  exp: { tex: (a) => `\\exp\\left(${a}\\right)`, f: Math.exp },
+  ln: { tex: (a) => `\\ln\\left(${a}\\right)`, f: Math.log },
+  log: { tex: (a) => `\\ln\\left(${a}\\right)`, f: Math.log },
+  sqrt: { tex: (a) => `\\sqrt{${a}}`, f: Math.sqrt },
+  racine: { tex: (a) => `\\sqrt{${a}}`, f: Math.sqrt },
+  abs: { tex: (a) => `\\left|${a}\\right|`, f: Math.abs },
+};
+export const NOMS_FONCTIONS = Object.keys(FONCTIONS);
+
 function tokenize(src, voc) {
   const names = voc.flatMap((v) => v.alias.map((a) => ({ a, v }))).sort((x, y) => y.a.length - x.a.length);
   const toks = [];
@@ -39,14 +50,19 @@ function tokenize(src, voc) {
   while (i < src.length) {
     const c = src[i];
     if (/\s/.test(c)) { i++; continue; }
-    const num = src.slice(i).match(/^\d+(?:[.,]\d+)?/);
+    const num = src.slice(i).match(/^(?:\d+(?:[.,]\d+)?|\.\d+)/);
     if (num) { toks.push({ t: "num", v: parseFloat(num[0].replace(",", ".")) }); i += num[0].length; continue; }
     if (c === "?" || c === "□") { toks.push({ t: "hole" }); i++; continue; }
-    if ("+-−*×·/÷^()".includes(c)) {
-      toks.push({ t: "op", v: { "−": "-", "×": "*", "·": "*", "÷": "/" }[c] ?? c });
+    if (src.startsWith("**", i)) { toks.push({ t: "op", v: "^" }); i += 2; continue; }
+    if ("+-−–*×·⋅./÷:^()[]{}".includes(c)) {
+      const v = { "−": "-", "–": "-", "×": "*", "·": "*", "⋅": "*", ".": "*", "÷": "/", ":": "/",
+        "[": "(", "{": "(", "]": ")", "}": ")" }[c] ?? c;
+      toks.push({ t: "op", v });
       i++; continue;
     }
     const hit = names.find((n) => src.startsWith(n.a, i));
+    const fn = NOMS_FONCTIONS.filter((f) => src.startsWith(f, i)).sort((a, b) => b.length - a.length)[0];
+    if (fn && (!hit || fn.length > hit.a.length)) { toks.push({ t: "fn", v: fn }); i += fn.length; continue; }
     if (hit) { toks.push({ t: "sym", v: hit.v }); i += hit.a.length; continue; }
     const word = src.slice(i).match(/^[\p{L}_][\p{L}\d_]*/u)?.[0] ?? c;
     throw new Error(`« ${word} » n'est pas relié à cette flèche.`);
@@ -68,6 +84,15 @@ export function parse(src, voc, { holes = false } = {}) {
     if (k.t === "num") { i++; return { t: "num", v: k.v }; }
     if (k.t === "hole") { i++; return { t: "hole", k: nHoles++ }; }
     if (k.t === "sym") { i++; return { t: "sym", ref: k.v.ref, tex: k.v.tex }; }
+    if (k.t === "fn") {
+      i++;
+      if (!isOp("(")) throw new Error(`Après ${k.v}, ouvrez une parenthèse : ${k.v}(…).`);
+      i++;
+      const a = sum();
+      if (!isOp(")")) throw new Error("Parenthèse non fermée.");
+      i++;
+      return { t: "fn", f: k.v, a };
+    }
     if (k.v === "(") {
       i++;
       const e = sum();
@@ -140,6 +165,7 @@ export function toTex(e) {
     case "num": return fmt(e.v);
     case "hole": return `\\htmlData{case=${e.k}}{\\boxed{\\phantom{R}}}`;
     case "sym": return e.tex;
+    case "fn": return FONCTIONS[e.f].tex(toTex(e.a));
     case "par": return `\\left(${toTex(e.a)}\\right)`;
     case "neg": return `-${toTex(e.a)}`;
     case "add": return `${toTex(e.a)} + ${toTex(e.b)}`;
@@ -163,6 +189,7 @@ export function toFn(e) {
     case "num": { const v = e.v; return () => v; }
     case "sym": { const r = e.ref; return (get) => get(r); }
     case "par": return toFn(e.a);
+    case "fn": { const a = toFn(e.a), f = FONCTIONS[e.f].f; return (g) => f(a(g)); }
     case "neg": { const a = toFn(e.a); return (g) => -a(g); }
     case "add": { const a = toFn(e.a), b = toFn(e.b); return (g) => a(g) + b(g); }
     case "sub": { const a = toFn(e.a), b = toFn(e.b); return (g) => a(g) - b(g); }

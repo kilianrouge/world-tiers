@@ -3,7 +3,6 @@
 import { LIB } from "./library.js";
 import { simulate, addNode, addLink, getNode, getLink, linkKind, removeNode, removeLink,
   equations, systemTex, fmtNum, loopOf, initialModel, VERSION, parseLink, setExpr, linkVocabulary } from "./model.js";
-import { previewTex, fillHole } from "./expr.js";
 import { createCanvas } from "./canvas.js";
 import { drawChart } from "./chart.js";
 import { shareUrl, readHash, latexDocument, download } from "./share.js";
@@ -37,12 +36,6 @@ const TYPES = {
 };
 const KINDS = { boucle: "Boucle", terme: "Flèche vers un stock", facteur: "Flèche vers une variable", modulation: "Brique reliée à une flèche" };
 
-// Formes usuelles : on clique, puis on glisse les symboles dans les cases.
-const FORMES = [
-  { id: "croissance", nom: "Croissance", sous: "taux × grandeur", modele: "? ?", vide: true },
-  { id: "frein", nom: "Frein", sous: "forme logistique", modele: "(1 - ?/?)" },
-  { id: "saturation", nom: "Saturation", sous: "forme hyperbolique", modele: "?/(? + ?)" },
-];
 
 // ---------- état ----------
 
@@ -372,29 +365,22 @@ function panelHtml() {
     return h + `<p class="note">Le symbole ${tex(A.tex)} est disponible dans le terme de cette flèche.</p>
       <button class="btn" data-ouvrir="${T.id}">Écrire le terme</button>`;
   }
-  h += editorHtml(L, B);
-  if (B) h += section(`Effet sur ${tex(B.tex)}`, graphBlock() + eqBlock(B.id));
-  return h;
+  return h + editorHtml(L);
 }
 
 // ---------- éditeur du terme d'une flèche ----------
 
-function editorHtml(L, B) {
+function editorHtml(L) {
   const voc = linkVocabulary(S.m, L);
-  const rien = linkKind(S.m, L) === "boucle" && !S.m.links.some((M) => M.toLink === L.id);
+  const err = parseLink(S.m, L).err;
   return `<section class="bloc editeur">
-    <h3>Terme de ${tex(`\\frac{d${B.tex}}{dt}`)}</h3>
-    <div class="apercu-terme" id="apercu-terme"></div>
     <div class="saisie-boite">
-      <input id="saisie" class="saisie" value="${esc(L.expr)}" spellcheck="false" autocomplete="off"
-        placeholder="${rien ? "reliez d'abord un taux à cette boucle" : "tapez le terme, ex. r R"}" aria-label="Terme">
+      <input id="saisie" class="saisie${err ? " invalide" : ""}" value="${esc(L.expr)}" spellcheck="false" autocomplete="off"
+        aria-label="Terme de la flèche" aria-invalid="${!!err}">
       <ul class="completion" id="completion" role="listbox" hidden></ul>
     </div>
-    <p class="note" id="saisie-note"></p>
-    <div class="symboles">${voc.map((v) => `<button type="button" class="puce-sym" draggable="true" data-nom="${esc(v.nom)}"
-      title="${esc(v.nom)}">${tex(v.tex)}</button>`).join("")}</div>
-    <div class="formes">${FORMES.map((f) => `<button type="button" class="forme" data-forme="${f.id}">
-      <b>${f.nom}</b><span>${f.sous}</span></button>`).join("")}</div>
+    <p class="note erreur" id="saisie-note">${esc(err ?? "")}</p>
+    <div class="symboles">${voc.map((v) => `<button type="button" class="puce-sym" data-nom="${esc(v.nom)}">${esc(v.nom)}</button>`).join("")}</div>
   </section>`;
 }
 
@@ -403,46 +389,20 @@ function bindEditor(panel) {
   if (!inp) return;
   const L = getLink(S.m, S.sel.id);
   const voc = linkVocabulary(S.m, L);
-  const B = getNode(S.m, L.to);
-  let touched = false, caseActive = 0, choix = 0;
   const liste = $("#completion", panel);
+  let touched = false, choix = 0;
 
-  const majApercu = () => {
-    const t = previewTex(inp.value, voc);
-    const box = $("#apercu-terme", panel);
-    box.innerHTML = t === null ? "" : t ? tex(t, true) : `<span class="vide">aucun terme : ${tex(`\\frac{d${B.tex}}{dt}`)} ne reçoit rien de cette flèche</span>`;
-    $$("[data-case]", box).forEach((c) => {
-      const k = +c.dataset.case;
-      c.classList.toggle("actif", k === caseActive);
-      c.addEventListener("click", () => { caseActive = k; majApercu(); });
-      c.addEventListener("dragover", (e) => { e.preventDefault(); c.classList.add("survol"); });
-      c.addEventListener("dragleave", () => c.classList.remove("survol"));
-      c.addEventListener("drop", (e) => { e.preventDefault(); e.stopPropagation(); remplir(k, e.dataTransfer.getData("text/plain")); });
-    });
-    const { err } = parseLink(S.m, L);
-    const note = $("#saisie-note", panel);
-    note.textContent = err ?? "";
-    note.classList.toggle("erreur", !!err && err !== "Complétez les cases vides.");
-    inp.classList.toggle("invalide", !!err);
-  };
   const appliquer = () => {
     if (!touched) { snapshot(); touched = true; }
     setExpr(S.m, L, inp.value);
+    const { err } = parseLink(S.m, L);
+    inp.classList.toggle("invalide", !!err);
+    inp.setAttribute("aria-invalid", !!err);
+    $("#saisie-note", panel).textContent = err ?? "";
     recompute();
     renderCanvas();
-    majApercu();
-    const eq = $("#inspecteur .bloc:last-child .equations");
-    if (eq) eq.outerHTML = eqBlock(B.id);
-    drawCurrentChart();
     $("#btn-annuler").disabled = false;
     save();
-  };
-  const trous = () => (inp.value.match(/[?□]/g) || []).length;
-  const remplir = (k, nom) => {
-    if (!nom) return;
-    inp.value = fillHole(inp.value, k, nom);
-    caseActive = 0;
-    appliquer();
   };
   const inserer = (texte) => {
     const a = inp.selectionStart ?? inp.value.length, b = inp.selectionEnd ?? a;
@@ -471,9 +431,8 @@ function bindEditor(panel) {
     const p = propositions();
     liste.hidden = !p.length;
     choix = Math.min(choix, Math.max(0, p.length - 1));
-    liste.innerHTML = p.map((v, i) => `<li role="option" data-i="${i}" aria-selected="${i === choix}">${tex(v.tex)}<span>${esc(v.nom)}</span></li>`).join("");
+    liste.innerHTML = p.map((v, i) => `<li role="option" data-i="${i}" aria-selected="${i === choix}">${esc(v.nom)}</li>`).join("");
     $$("li", liste).forEach((li) => li.addEventListener("mousedown", (e) => { e.preventDefault(); accepter(p[+li.dataset.i]); }));
-    return p;
   };
   const accepter = (v) => {
     const a = inp.selectionStart ?? inp.value.length, w = motCourant();
@@ -495,26 +454,7 @@ function bindEditor(panel) {
     } else if ((e.key === "Enter" || e.key === "Tab") && p[choix]) { e.preventDefault(); accepter(p[choix]); }
     else if (e.key === "Escape") { e.stopPropagation(); liste.hidden = true; }
   });
-
-  // symboles : cliquer remplit la case choisie (ou insère au curseur) ; glisser dans une case
-  $$(".puce-sym", panel).forEach((b) => {
-    b.addEventListener("dragstart", (e) => e.dataTransfer.setData("text/plain", b.dataset.nom));
-    b.addEventListener("click", () => (trous() ? remplir(Math.min(caseActive, trous() - 1), b.dataset.nom) : inserer(b.dataset.nom)));
-  });
-  inp.addEventListener("drop", () => setTimeout(appliquer, 0));
-  $$("[data-forme]", panel).forEach((b) => b.addEventListener("click", () => {
-    const f = FORMES.find((x) => x.id === b.dataset.forme);
-    const v = inp.value.trim();
-    if (!v || f.vide) inp.value = v ? `${v} + ${f.modele}` : f.modele;
-    else {
-      let e = null;
-      try { e = parseLink(S.m, { ...L, expr: v }).e; } catch { /* rien */ }
-      inp.value = `${e && (e.t === "add" || e.t === "sub") ? `(${v})` : v} ${f.modele}`;
-    }
-    caseActive = 0;
-    appliquer();
-  }));
-  majApercu();
+  $$(".puce-sym", panel).forEach((b) => b.addEventListener("click", () => inserer(b.dataset.nom)));
 }
 
 function drawCurrentChart() {
