@@ -219,19 +219,18 @@ const dialogHead = (titre) => `<header class="dialogue-tete"><h2>${titre}</h2>
 function openAddDialog(at = null) {
   if (S.mode === "guide") return openLibraryDialog(at);
   const sug = suggestions();
-  const first = sug[0] ? LIB[sug[0]] : null;
   const f = openSheet(`<form class="dialogue" id="form-ajout" autocomplete="off" novalidate>
     ${dialogHead("Nouvelle brique")}
     ${sug.length ? `<div class="suggestions"><span class="etiquette">Bibliothèque</span>${sug.map((k) =>
       `<button type="button" class="puce" data-sug="${k}">${tex(LIB[k].tex)}<span>${LIB[k].nom}</span></button>`).join("")}</div>` : ""}
     <div class="champs">
-      <label class="champ"><span class="etiquette">Nom</span><input name="nom" required value="${esc(first?.nom ?? "")}" placeholder="ex. Pollution"></label>
+      <label class="champ"><span class="etiquette">Nom</span><input name="nom" required placeholder="ex. Pollution"></label>
       <label class="champ champ-sym"><span class="etiquette">Symbole</span>
-        <span class="sym-saisie"><input name="tex" required value="${esc(first?.tex ?? "")}" placeholder="ex. P, Pop, η" spellcheck="false"><span class="apercu" aria-hidden="true"></span></span></label>
+        <span class="sym-saisie"><input name="tex" required placeholder="ex. P, Pop, η" spellcheck="false"><span class="apercu" aria-hidden="true"></span></span></label>
     </div>
     <fieldset class="types"><legend class="etiquette">Type</legend>
       ${Object.entries(TYPES).map(([k, T]) => `<label class="type-carte">
-        <input type="radio" name="kind" value="${k}" ${(first?.kind ?? "var") === k ? "checked" : ""}>
+        <input type="radio" name="kind" value="${k}" ${k === "stock" ? "checked" : ""}>
         <span class="type-ico ${k}">${icone(k)}</span><span class="type-nom">${T.nom}</span><span class="type-aide">${T.aide}</span></label>`).join("")}
     </fieldset>
     <p class="note" id="note-ajout"></p>
@@ -241,27 +240,31 @@ function openAddDialog(at = null) {
     </footer></form>`);
   const form = $("#form-ajout", f);
   const nom = form.elements.nom, sym = form.elements.tex;
-  const update = () => {
+  // En mode libre, rien n'est imposé : la bibliothèque n'est qu'un raccourci, le type reste au choix.
+  const libChoice = () => {
     const k = libMatch(nom.value, sym.value);
+    return k && form.elements.kind.value === LIB[k].kind ? k : null;
+  };
+  const update = () => {
+    const k = libChoice();
     $(".apercu", form).innerHTML = sym.value.trim() ? tex(normTex(sym.value)) : "";
     $$("[data-sug]", form).forEach((b) => b.setAttribute("aria-pressed", b.dataset.sug === k));
-    $$('input[name="kind"]', form).forEach((r) => {
-      if (k) r.checked = r.value === LIB[k].kind;
-      r.disabled = !!k && r.value !== LIB[k].kind;
-    });
     const note = $("#note-ajout");
     note.textContent = k ? `De la bibliothèque : ${LIB[k].desc.toLowerCase().replace(/\.$/, "")}.` : "";
     note.classList.remove("erreur");
   };
   $$("[data-sug]", form).forEach((b) => b.addEventListener("click", () => {
-    nom.value = LIB[b.dataset.sug].nom;
-    sym.value = LIB[b.dataset.sug].tex;
+    const L = LIB[b.dataset.sug];
+    nom.value = L.nom;
+    sym.value = L.tex;
+    form.querySelector(`input[name="kind"][value="${L.kind}"]`).checked = true;
     update();
   }));
   nom.addEventListener("input", update);
   sym.addEventListener("input", update);
+  $$('input[name="kind"]', form).forEach((r) => r.addEventListener("change", update));
   update();
-  setTimeout(() => { nom.focus(); nom.select(); }, 30);
+  setTimeout(() => nom.focus(), 30);
 
   form.addEventListener("submit", (e) => {
     e.preventDefault();
@@ -273,7 +276,7 @@ function openAddDialog(at = null) {
     if (!/^(\\[a-zA-Z]+|\\mathit\{[A-Za-z0-9]+\}|[A-Za-z])(_(\{[A-Za-z0-9,]+\}|[A-Za-z0-9]))?$/.test(t))
       return fail("Symbole : des lettres et des chiffres, éventuellement un indice : P, Pop, CO2, E_p, η.");
     if (S.m.nodes.some((x) => sameTex(x.tex, t))) return fail("Ce symbole est déjà utilisé.");
-    const k = libMatch(n, t);
+    const k = libChoice();
     placeNode(k, k ? null : { nom: n, tex: t, kind: form.elements.kind.value }, at);
   });
 }
