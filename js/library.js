@@ -20,11 +20,11 @@ export const LIB = {
 
 // Terme proposé à la création d'une flèche entre deux briques de la bibliothèque (source>cible).
 // Les autres flèches proposent « paramètre × source » (g_X X pour une boucle, a_XY X sinon).
+// Rien de plus qu'un taux × la source : la forme (freins, rétroactions) reste à écrire par l'élève.
 export const RELATIONS = {
   "C>C": "g C", // les besoins croissent
   "C>R": "-C", // on prélève ce qu'on consomme
-  "R>C": "-eta C^2/R", // C suit R : C ∝ R^η, soit dC/dt = … + η (C/R) dR/dt avec dR/dt = −C
-  "R>R": "r R (1 - R/R_max)", // régénération logistique
+  "R>R": "r R", // la ressource se régénère
 };
 
 // Paramètres connus, par nom tapé. label(ctx) : ctx = { cible, source, boucle } (noms en minuscules).

@@ -124,7 +124,7 @@ test("saisie : min, max, trigonométrie", () => {
 test("l'ordre de construction ne change rien", () => {
   const m = initialModel();
   addNode(m, "R");
-  addLink(m, { from: "R", to: "R" }); // proposé : r R (1 - R/R_max)
+  addLink(m, { from: "R", to: "R", expr: "r R (1 - R/R_max)" });
   addLink(m, { from: "C", to: "C" });
   addLink(m, { from: "C", to: "R" });
   addLink(m, { from: "R", to: "C", expr: "C/R dR/dt" });
@@ -141,11 +141,13 @@ test("équations : toujours une équation différentielle", () => {
   assert.ok(systemTex(m).params.includes("g = 3\\,\\%"));
 });
 
-test("modèle simple sans rien taper : -C, g C, -η C²/R proposés, proche du prototype", () => {
+test("modèle simple : -C, g C proposés ; -η C²/R tapé ; proche du prototype", () => {
   const m = initialModel(); addNode(m, "R");
   assert.equal(addLink(m, { from: "C", to: "R" }).link.expr, "-C");
   assert.equal(addLink(m, { from: "C", to: "C" }).link.expr, "g C");
-  assert.equal(addLink(m, { from: "R", to: "C" }).link.expr, "-eta C^2/R");
+  const rc = addLink(m, { from: "R", to: "C" }).link;
+  assert.equal(rc.expr, "a_RC R", "pas de forme toute faite : taux × source");
+  setExpr(m, rc, "-eta C^2/R");
   assert.deepEqual(equations(m, "C"), ["\\frac{dC}{dt} = g\\,C - \\eta\\,\\frac{{C}^{2}}{R}"]);
   assert.equal(m.params["p:g"].label, "Taux de croissance (consommation)");
   assert.equal(m.params["p:eta"].value, 1);

@@ -68,7 +68,7 @@ multiplication implicite (espace), fonctions exp, ln, log10, sqrt, abs, sin, cos
 
 Tracer une flèche propose un terme « paramètre × source », et crée le paramètre :
 - entre briques de la bibliothèque, la relation usuelle : C → R : `-C`, boucle sur C : `g C`,
-  R → C : `-eta C^2/R` (C suit R, élasticité η = 1), boucle sur R : `r R (1 - R/R_max)` ;
+  boucle sur R : `r R` ; aucune forme toute faite (freins, rétroactions) : l'élève les écrit ;
 - sinon `g_X X` pour une boucle, `a_XY X` pour une flèche X → Y.
 
 Tout nom nouveau tapé dans un terme (une lettre ou un mot grec, avec un indice éventuel : `k`, `R_max`, `Rmax`, `gamma`, `η`)
