@@ -2,7 +2,8 @@
 
 import { LIB } from "./library.js";
 import { simulate, addNode, addLink, getNode, getLink, linkKind, removeNode, removeLink,
-  equations, systemTex, fmtNum, loopOf, initialModel, brakeInputs, VERSION } from "./model.js";
+  equations, systemTex, fmtNum, loopOf, initialModel, VERSION, parseLink, setExpr, linkVocabulary } from "./model.js";
+import { previewTex, fillHole } from "./expr.js";
 import { createCanvas } from "./canvas.js";
 import { drawChart } from "./chart.js";
 import { shareUrl, readHash, latexDocument, download } from "./share.js";
@@ -25,16 +26,23 @@ const S = {
 };
 
 const tex = (s, display = false) =>
-  window.katex ? window.katex.renderToString(s, { throwOnError: false, displayMode: display }) : `<code>${s}</code>`;
+  window.katex ? window.katex.renderToString(s, { throwOnError: false, displayMode: display, strict: false,
+    trust: (c) => c.command === "\\htmlData" }) : `<code>${s}</code>`;
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 
 const TYPES = {
   stock: { nom: "Stock", aide: "S'accumule au fil du temps : une ressource, un capital." },
   var: { nom: "Variable", aide: "Croît d'elle-même ou suit d'autres grandeurs : une consommation, un prix." },
   param: { nom: "Paramètre", aide: "Une constante : un maximum, un seuil." },
-  frein: { nom: "Frein", aide: "1 − X/X_max : ralentit une boucle quand X approche de son maximum." },
 };
-const KINDS = { boucle: "Boucle", terme: "Terme du stock", facteur: "Influence", mesure: "Entrée du frein", modulation: "Frein sur la boucle" };
+const KINDS = { boucle: "Boucle", terme: "Flèche vers un stock", facteur: "Flèche vers une variable", modulation: "Brique reliée à une flèche" };
+
+// Formes usuelles : on clique, puis on glisse les symboles dans les cases.
+const FORMES = [
+  { id: "croissance", nom: "Croissance", sous: "taux × grandeur", modele: "? ?", vide: true },
+  { id: "frein", nom: "Frein", sous: "forme logistique", modele: "(1 - ?/?)" },
+  { id: "saturation", nom: "Saturation", sous: "forme hyperbolique", modele: "?/(? + ?)" },
+];
 
 // ---------- état ----------
 
@@ -71,6 +79,7 @@ const snapshot = () => {
   S.fut = [];
 };
 const kindsOf = (m) => Object.fromEntries(m.links.map((L) => [L.id, linkKind(m, L)]));
+const renderCanvas = () => cv.render(S.m, S.sel, kindsOf(S.m), new Set(S.res?.bad ?? []));
 
 function recompute() {
   try { S.res = simulate(S.m); S.err = null; } catch (e) { S.res = null; S.err = e.message; }
@@ -80,7 +89,7 @@ function refresh() {
   if (S.sel?.type === "node" && !getNode(S.m, S.sel.id)) S.sel = null;
   if (S.sel?.type === "link" && !getLink(S.m, S.sel.id)) S.sel = null;
   recompute();
-  cv.render(S.m, S.sel, kindsOf(S.m));
+  renderCanvas();
   renderPanel();
   renderParams();
   $("#btn-annuler").disabled = !S.hist.length;
@@ -91,7 +100,7 @@ function refresh() {
 function select(sel) {
   S.sel = sel;
   S.ghost = null;
-  cv.render(S.m, S.sel, kindsOf(S.m));
+  renderCanvas();
   renderPanel();
 }
 
@@ -130,7 +139,7 @@ function setMode(mode) {
 
 const CONSIGNES = {
   select: "",
-  link: "Tirez d'une brique à une autre · revenez dessus : boucle · d'un frein vers une boucle : la freiner",
+  link: "Tirez d'une brique à une autre · revenez dessus : boucle · lâchez sur une flèche : son symbole y devient disponible",
 };
 let consigneTimer = null;
 function setTool(t) {
@@ -150,9 +159,8 @@ function onLink(spec) {
   if (r.err) { toast(r.err); return; }
   S.hist.push(before);
   S.fut = [];
-  const to = spec.toLink ? getLink(S.m, spec.toLink).to : spec.to;
-  const n = getNode(S.m, to);
-  S.sel = n && n.kind !== "param" ? { type: "node", id: n.id } : { type: "link", id: r.link.id };
+  S.sel = { type: "link", id: spec.toLink ?? r.link.id };
+  if (spec.toLink) toast(`${getNode(S.m, spec.from).nom} : symbole disponible dans le terme.`);
   S.ghost = null;
   refresh();
 }
@@ -349,14 +357,6 @@ function panelHtml() {
     const n = getNode(S.m, S.sel.id);
     let h = headerHtml(`${tex(n.tex)} <span class="nom">${esc(n.nom)}</span>`, TYPES[n.kind].nom);
     if (n.kind === "param") return h + eqBlock(n.id) + slider(n.params.valeur);
-    if (n.kind === "frein") {
-      const { x, max } = brakeInputs(S.m, n.id);
-      const posé = S.m.links.some((M) => M.from === n.id && M.toLink);
-      const manque = [!x && "une flèche depuis la grandeur à freiner (un stock ou une variable)",
-        !max && "une flèche depuis son maximum (un paramètre)",
-        !posé && "une flèche de ce frein vers la boucle à ralentir"].filter(Boolean);
-      if (manque.length) h += `<p class="note">À relier : ${manque.join(" ; ")}.</p>`;
-    }
     return h + graphBlock() + eqBlock(n.id);
   }
   const L = getLink(S.m, S.sel.id);
@@ -367,31 +367,154 @@ function panelHtml() {
     : kind === "modulation" ? `${tex(A.tex)} sur la boucle de ${tex(B.tex)}`
     : `${tex(A.tex)} → ${tex(B.tex)}`;
   let h = headerHtml(titre, KINDS[kind]);
-  if (kind === "facteur") {
-    h += `<p class="note">${tex(B.tex)} suit les variations de ${tex(A.tex)} : si ${tex(A.tex)} baisse de 10 %,
-      ${tex(B.tex)} baisse de 10 %. D'où le terme ${tex(`\\frac{${B.tex}}{${A.tex}}\\,\\frac{d${A.tex}}{dt}`)}.</p>`;
-  }
-  if (kind === "mesure") {
-    h += `<p class="note">${A.kind === "param"
-      ? `${tex(A.tex)} est le maximum du frein ${tex(B.tex)}.`
-      : `${tex(B.tex)} mesure ${tex(A.tex)} : plus ${tex(A.tex)} est grand, plus le frein serre.`}</p>`;
-  }
   if (kind === "modulation") {
-    const X = getNode(S.m, getLink(S.m, L.toLink).from);
-    h += `<p class="note">La boucle de ${tex(X.tex)} est multipliée par ${tex(A.tex)} :
-      sa croissance ralentit, et s'arrête quand ${tex(A.tex)} tombe à 0.</p>`;
+    const T = getLink(S.m, L.toLink);
+    return h + `<p class="note">Le symbole ${tex(A.tex)} est disponible dans le terme de cette flèche.</p>
+      <button class="btn" data-ouvrir="${T.id}">Écrire le terme</button>`;
   }
-  if (kind === "boucle" && !S.m.links.some((M) => M.toLink === L.id)) {
-    h += `<p class="note">Croissance sans limite. Pour la ralentir, ajoutez un frein et reliez-le à cette boucle.</p>`;
-  }
-  if (kind === "terme") {
-    h += section("Signe", `<div class="segments" role="radiogroup">
-      <button role="radio" aria-checked="${L.sign > 0}" data-signe="1">+ entre dans le stock</button>
-      <button role="radio" aria-checked="${L.sign < 0}" data-signe="-1">− sort du stock</button></div>`);
-  }
-  h += Object.values(L.params).map(slider).join("");
-  if (B && B.kind !== "param") h += section(`Effet sur ${tex(B.tex)}`, graphBlock() + eqBlock(B.id));
+  h += editorHtml(L, B);
+  if (B) h += section(`Effet sur ${tex(B.tex)}`, graphBlock() + eqBlock(B.id));
   return h;
+}
+
+// ---------- éditeur du terme d'une flèche ----------
+
+function editorHtml(L, B) {
+  const voc = linkVocabulary(S.m, L);
+  const rien = linkKind(S.m, L) === "boucle" && !S.m.links.some((M) => M.toLink === L.id);
+  return `<section class="bloc editeur">
+    <h3>Terme de ${tex(`\\frac{d${B.tex}}{dt}`)}</h3>
+    <div class="apercu-terme" id="apercu-terme"></div>
+    <div class="saisie-boite">
+      <input id="saisie" class="saisie" value="${esc(L.expr)}" spellcheck="false" autocomplete="off"
+        placeholder="${rien ? "reliez d'abord un taux à cette boucle" : "tapez le terme, ex. r R"}" aria-label="Terme">
+      <ul class="completion" id="completion" role="listbox" hidden></ul>
+    </div>
+    <p class="note" id="saisie-note"></p>
+    <div class="symboles">${voc.map((v) => `<button type="button" class="puce-sym" draggable="true" data-nom="${esc(v.nom)}"
+      title="${esc(v.nom)}">${tex(v.tex)}</button>`).join("")}</div>
+    <div class="formes">${FORMES.map((f) => `<button type="button" class="forme" data-forme="${f.id}">
+      <b>${f.nom}</b><span>${f.sous}</span></button>`).join("")}</div>
+  </section>`;
+}
+
+function bindEditor(panel) {
+  const inp = $("#saisie", panel);
+  if (!inp) return;
+  const L = getLink(S.m, S.sel.id);
+  const voc = linkVocabulary(S.m, L);
+  const B = getNode(S.m, L.to);
+  let touched = false, caseActive = 0, choix = 0;
+  const liste = $("#completion", panel);
+
+  const majApercu = () => {
+    const t = previewTex(inp.value, voc);
+    const box = $("#apercu-terme", panel);
+    box.innerHTML = t === null ? "" : t ? tex(t, true) : `<span class="vide">aucun terme : ${tex(`\\frac{d${B.tex}}{dt}`)} ne reçoit rien de cette flèche</span>`;
+    $$("[data-case]", box).forEach((c) => {
+      const k = +c.dataset.case;
+      c.classList.toggle("actif", k === caseActive);
+      c.addEventListener("click", () => { caseActive = k; majApercu(); });
+      c.addEventListener("dragover", (e) => { e.preventDefault(); c.classList.add("survol"); });
+      c.addEventListener("dragleave", () => c.classList.remove("survol"));
+      c.addEventListener("drop", (e) => { e.preventDefault(); e.stopPropagation(); remplir(k, e.dataTransfer.getData("text/plain")); });
+    });
+    const { err } = parseLink(S.m, L);
+    const note = $("#saisie-note", panel);
+    note.textContent = err ?? "";
+    note.classList.toggle("erreur", !!err && err !== "Complétez les cases vides.");
+    inp.classList.toggle("invalide", !!err);
+  };
+  const appliquer = () => {
+    if (!touched) { snapshot(); touched = true; }
+    setExpr(S.m, L, inp.value);
+    recompute();
+    renderCanvas();
+    majApercu();
+    const eq = $("#inspecteur .bloc:last-child .equations");
+    if (eq) eq.outerHTML = eqBlock(B.id);
+    drawCurrentChart();
+    $("#btn-annuler").disabled = false;
+    save();
+  };
+  const trous = () => (inp.value.match(/[?□]/g) || []).length;
+  const remplir = (k, nom) => {
+    if (!nom) return;
+    inp.value = fillHole(inp.value, k, nom);
+    caseActive = 0;
+    appliquer();
+  };
+  const inserer = (texte) => {
+    const a = inp.selectionStart ?? inp.value.length, b = inp.selectionEnd ?? a;
+    const avant = inp.value.slice(0, a), apres = inp.value.slice(b);
+    const sep = avant && !/[\s(]$/.test(avant) ? " " : "";
+    inp.value = avant + sep + texte + apres;
+    const pos = (avant + sep + texte).length;
+    inp.focus();
+    inp.setSelectionRange(pos, pos);
+    appliquer();
+  };
+
+  // autocomplétion des symboles de la flèche
+  const motCourant = () => {
+    const a = inp.selectionStart ?? inp.value.length;
+    const avant = inp.value.slice(0, a);
+    // une dérivée en cours de frappe (« dR/d ») ou un nom (« Rm »)
+    return avant.match(/(?<![\p{L}\d_])d[\p{L}\d_]+\/d?t?$/u)?.[0] ?? avant.match(/[\p{L}_][\p{L}\d_]*$/u)?.[0] ?? "";
+  };
+  const propositions = () => {
+    const w = motCourant();
+    if (!w) return [];
+    return voc.filter((v) => v.alias.some((x) => x.toLowerCase().startsWith(w.toLowerCase())) && v.nom !== w).slice(0, 6);
+  };
+  const montrer = () => {
+    const p = propositions();
+    liste.hidden = !p.length;
+    choix = Math.min(choix, Math.max(0, p.length - 1));
+    liste.innerHTML = p.map((v, i) => `<li role="option" data-i="${i}" aria-selected="${i === choix}">${tex(v.tex)}<span>${esc(v.nom)}</span></li>`).join("");
+    $$("li", liste).forEach((li) => li.addEventListener("mousedown", (e) => { e.preventDefault(); accepter(p[+li.dataset.i]); }));
+    return p;
+  };
+  const accepter = (v) => {
+    const a = inp.selectionStart ?? inp.value.length, w = motCourant();
+    inp.value = inp.value.slice(0, a - w.length) + v.nom + inp.value.slice(a);
+    const pos = a - w.length + v.nom.length;
+    inp.setSelectionRange(pos, pos);
+    liste.hidden = true;
+    appliquer();
+  };
+  inp.addEventListener("input", () => { choix = 0; montrer(); appliquer(); });
+  inp.addEventListener("blur", () => setTimeout(() => { liste.hidden = true; }, 100));
+  inp.addEventListener("keydown", (e) => {
+    if (liste.hidden) return;
+    const p = propositions();
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      choix = (choix + (e.key === "ArrowDown" ? 1 : p.length - 1)) % p.length;
+      montrer();
+    } else if ((e.key === "Enter" || e.key === "Tab") && p[choix]) { e.preventDefault(); accepter(p[choix]); }
+    else if (e.key === "Escape") { e.stopPropagation(); liste.hidden = true; }
+  });
+
+  // symboles : cliquer remplit la case choisie (ou insère au curseur) ; glisser dans une case
+  $$(".puce-sym", panel).forEach((b) => {
+    b.addEventListener("dragstart", (e) => e.dataTransfer.setData("text/plain", b.dataset.nom));
+    b.addEventListener("click", () => (trous() ? remplir(Math.min(caseActive, trous() - 1), b.dataset.nom) : inserer(b.dataset.nom)));
+  });
+  inp.addEventListener("drop", () => setTimeout(appliquer, 0));
+  $$("[data-forme]", panel).forEach((b) => b.addEventListener("click", () => {
+    const f = FORMES.find((x) => x.id === b.dataset.forme);
+    const v = inp.value.trim();
+    if (!v || f.vide) inp.value = v ? `${v} + ${f.modele}` : f.modele;
+    else {
+      let e = null;
+      try { e = parseLink(S.m, { ...L, expr: v }).e; } catch { /* rien */ }
+      inp.value = `${e && (e.t === "add" || e.t === "sub") ? `(${v})` : v} ${f.modele}`;
+    }
+    caseActive = 0;
+    appliquer();
+  }));
+  majApercu();
 }
 
 function drawCurrentChart() {
@@ -477,11 +600,8 @@ function bindSliders(root) {
 
 function bindPanel(panel) {
   bindSliders(panel);
-  $$("[data-signe]", panel).forEach((b) => b.addEventListener("click", () => {
-    snapshot();
-    getLink(S.m, S.sel.id).sign = +b.dataset.signe;
-    refresh();
-  }));
+  bindEditor(panel);
+  $$("[data-ouvrir]", panel).forEach((b) => b.addEventListener("click", () => select({ type: "link", id: b.dataset.ouvrir })));
   $('[data-act="supprimer"]', panel)?.addEventListener("click", deleteSelection);
   $('[data-act="fermer"]', panel)?.addEventListener("click", () => select(null));
 }

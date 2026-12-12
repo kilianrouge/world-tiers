@@ -6,7 +6,7 @@ Pas de parcours imposé : les élèves explorent, l'enseignant donne des conseil
 Trois outils, dans la barre au-dessus du schéma :
 
 - **flèche** (V) : sélectionner, déplacer une brique, déplacer la vue ;
-- **crayon** (L) : tirer un lien d'une brique à une autre (revenir sur la brique : boucle ; d'un frein vers une boucle : la freiner) ;
+- **crayon** (L) : tirer un lien d'une brique à une autre (revenir sur la brique : boucle ; lâcher sur une flèche : son symbole devient disponible dans le terme de la flèche) ;
 - **+** (A) : ajouter une brique. En mode **guidé**, on choisit dans la bibliothèque (la brique suivante est proposée) ;
   en mode **libre**, on peut aussi créer sa brique (nom, symbole, type : stock, variable ou paramètre).
 
@@ -53,3 +53,10 @@ Pousser ce dossier dans le dépôt `world-tiers`, puis activer Pages (branche `m
 l'app sera servie à `https://kilianrouge.github.io/world-tiers/`.
 
 KaTeX et la police Fira Sans sont chargés depuis jsDelivr.
+
+## Terme d'une flèche
+
+Chaque flèche apporte un terme à l'équation différentielle de sa cible (dX/dt = somme des termes).
+On l'écrit au clavier dans le panneau de la flèche (« r R (1 - R/R_max) », « -C », « C/R dR/dt ») ;
+l'autocomplétion propose les briques reliées à la flèche. Les formes usuelles (croissance, frein
+logistique, saturation) insèrent des cases où l'on glisse les symboles.

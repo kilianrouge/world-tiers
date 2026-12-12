@@ -2,11 +2,11 @@
 //   - Sélection : toucher pour sélectionner, glisser une brique pour la déplacer,
 //     glisser dans le vide pour déplacer la vue, double-toucher le vide pour ajouter une brique.
 //   - Lien (crayon) : glisser d'une brique à une autre = flèche ; revenir sur la brique = boucle ;
-//     d'un frein, lâcher sur une boucle = la freiner.
+//     d'une brique, lâcher sur une flèche = rendre son symbole disponible dans le terme.
 // Zoom : pincement, ou Ctrl/Cmd + molette.
 
 const NS = "http://www.w3.org/2000/svg";
-export const SIZE = { var: { r: 34 }, stock: { w: 112, h: 64 }, param: { w: 92, h: 36 }, frein: { w: 84, h: 40 } };
+export const SIZE = { var: { r: 34 }, stock: { w: 112, h: 64 }, param: { w: 92, h: 36 } };
 const TAP = 6; // px écran
 
 const el = (tag, attrs = {}, parent) => {
@@ -189,16 +189,11 @@ export function createCanvas(svg, cb) {
   function nodeShape(n, g, cls, pad = 0) {
     if (n.kind === "var") return el("circle", { r: SIZE.var.r + pad, class: cls }, g);
     const s = SIZE[n.kind];
-    if (n.kind === "frein") { // octogone : un frein
-      const w = s.w / 2 + pad, h = s.h / 2 + pad, k = 11 + pad * 0.4;
-      const pts = [[-w + k, -h], [w - k, -h], [w, -h + k], [w, h - k], [w - k, h], [-w + k, h], [-w, h - k], [-w, -h + k]];
-      return el("polygon", { points: pts.map((p) => p.join(",")).join(" "), class: cls }, g);
-    }
     const rx = n.kind === "param" ? s.h / 2 + pad : 14 + pad;
     return el("rect", { x: -s.w / 2 - pad, y: -s.h / 2 - pad, width: s.w + 2 * pad, height: s.h + 2 * pad, rx, class: cls }, g);
   }
 
-  function render(m, selection, linkKinds) {
+  function render(m, selection, linkKinds, bad = new Set()) {
     model = m; sel = selection; kinds = linkKinds || {};
     computeGeom();
     gLinks.replaceChildren();
@@ -209,7 +204,7 @@ export function createCanvas(svg, cb) {
       const kind = kinds[L.id];
       const cls = kind === "modulation" ? "mod" : L.sign < 0 ? "neg" : "pos";
       const isSel = sel?.type === "link" && sel.id === L.id;
-      const grp = el("g", { class: `link ${cls}${isSel ? " selected" : ""}${hoverTarget === L.id ? " target" : ""}`, "data-link": L.id }, gLinks);
+      const grp = el("g", { class: `link ${cls}${bad.has(L.id) ? " invalide" : ""}${isSel ? " selected" : ""}${hoverTarget === L.id ? " target" : ""}`, "data-link": L.id }, gLinks);
       if (isSel || hoverTarget === L.id) el("path", { d: g.d, class: "halo" }, grp);
       el("path", { d: g.d, class: "stroke", "marker-end": `url(#tip-${isSel ? "sel" : cls})` }, grp);
       el("path", { d: g.d, class: "hit" }, grp);
@@ -232,7 +227,7 @@ export function createCanvas(svg, cb) {
         transform: `translate(${n.x},${n.y})` }, gNodes);
       if (isSel || hoverTarget === n.id) nodeShape(n, g, "ring", 6);
       nodeShape(n, g, "shape");
-      const petit = n.kind === "param" || n.kind === "frein";
+      const petit = n.kind === "param";
       symbol(g, n.tex, petit ? 6 : 9, petit ? 19 : 27);
       const below = n.kind === "var" ? SIZE.var.r : SIZE[n.kind].h / 2;
       const name = el("text", { x: 0, y: below + 20, "text-anchor": "middle", class: "nom" }, g);

@@ -18,7 +18,6 @@ const P = {
   stock: '<rect x="3.5" y="6.5" width="17" height="11" rx="3"/>',
   var: '<circle cx="12" cy="12" r="7.5"/>',
   param: '<rect x="3" y="8.5" width="18" height="7" rx="3.5"/>',
-  frein: '<path d="M8 6.5h8l4 4v3l-4 4H8l-4-4v-3z"/>',
 };
 
 export const icone = (nom, cls = "") =>
