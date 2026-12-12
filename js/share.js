@@ -1,7 +1,7 @@
 // Partage par lien (le modèle est encodé dans l'URL, sans serveur)
 // et export des équations en LaTeX.
 
-import { systemTex } from "./model.js";
+import { systemTex, VERSION } from "./model.js";
 
 const toB64url = (str) => {
   const bytes = new TextEncoder().encode(str);
@@ -20,7 +20,7 @@ export function encodeModel(m) {
 
 export function decodeModel(s) {
   const m = JSON.parse(fromB64url(s));
-  if (!m || m.v !== 2 || !Array.isArray(m.nodes) || !Array.isArray(m.links) || typeof m.params !== "object") {
+  if (!m || m.v !== VERSION || !Array.isArray(m.nodes) || !Array.isArray(m.links) || typeof m.params !== "object") {
     throw new Error("Lien invalide");
   }
   return m;

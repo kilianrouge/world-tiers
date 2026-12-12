@@ -1,11 +1,15 @@
 // La grammaire de World⅓.
 //
-// Trois types de nœuds : stock (s'accumule), variable (calculée), paramètre (constant).
-// Une seule flèche, l'influence. Ce qu'elle fait dépend de sa cible :
+// Quatre briques : stock, variable, paramètre (constant), frein.
+// Toute grandeur qui change a une équation différentielle. Une flèche, l'influence ;
+// ce qu'elle fait dépend de sa cible :
 //   - vers un stock : un terme de dX/dt (signe + ou −) ;
-//   - vers une variable : un facteur multiplicatif (forme au choix) ;
-//   - boucle sur soi : croissance (du stock, ou de la base d'une variable) ;
-//   - vers une flèche : modulation de cette flèche (ex. logistique).
+//   - vers une variable : la variable suit les variations de la source
+//     (dC/dt ∋ (C/R)·dR/dt : si R baisse de 10 %, C baisse de 10 %) ;
+//   - boucle sur soi : croissance (r R, g C) ;
+//   - vers un frein : la grandeur qu'il mesure, ou (d'un paramètre) son maximum ;
+//     le frein vaut L = 1 − X/X_max ;
+//   - d'un frein vers une boucle : la boucle est multipliée par L.
 // Règle : un stock ne devient jamais négatif (termes négatifs × X/(X+h)).
 
 import { LIB } from "./library.js";
@@ -13,43 +17,12 @@ import { integrate } from "./solver.js";
 
 export const T_END = 200;
 export const DT_OUT = 0.5;
-
-export const FORMES = {
-  facteur: {
-    proportionnel: {
-      label: "Proportionnelle", aide: "Deux fois plus de source, deux fois plus d'effet.",
-      f: (x) => x,
-    },
-    puissance: {
-      label: "Puissance", aide: "Un effet plus (α > 1) ou moins (α < 1) que proportionnel.",
-      params: { alpha: { tex: "\\alpha", label: "Exposant", value: 2, min: 0, max: 4, step: 0.05 } },
-      f: (x, p) => Math.pow(x, p.alpha),
-    },
-    saturant: {
-      label: "Saturante", aide: "L'effet plafonne quand la source est abondante.",
-      params: { k: { tex: "k", label: "Demi-saturation", value: 0.3, min: 0.02, max: 2, step: 0.01 } },
-      f: (x, p) => (x * (1 + p.k)) / (x + p.k),
-    },
-  },
-  modulation: {
-    logistique: {
-      label: "Logistique", aide: "La croissance ralentit puis s'arrête à l'approche du plafond.",
-      f: (X, P) => 1 - X / P,
-    },
-    diviseur: {
-      label: "Diviseur", aide: "La flèche est divisée par la variable.",
-      f: (X, P) => 1 / P,
-    },
-    // Briques qui changent la forme d'une flèche vers une variable (x = source / valeur initiale).
-    exposant: { label: "Exposant", forme: true, f: (x, a) => Math.pow(x, a) },
-    saturation: { label: "Saturation", forme: true, f: (x, k) => (x * (1 + k)) / (x + k) },
-  },
-};
+export const VERSION = 3;
 
 // ---------- Construction ----------
 
 export function newModel() {
-  return { v: 2, nodes: [], links: [], params: {}, seq: 1 };
+  return { v: VERSION, nodes: [], links: [], params: {}, seq: 1 };
 }
 
 export const getNode = (m, id) => m.nodes.find((n) => n.id === id);
@@ -73,7 +46,7 @@ export function customTemplate({ nom, tex, kind }) {
   } else if (kind === "stock") {
     t.init = { tex: z, label: `${nom} initial(e)`, value: 100, min: 0, max: 1000, step: 5 };
     t.boucle = { tex: `r_{${tex}}`, label: `Taux de croissance de ${nom.toLowerCase()}`, value: 0.03, min: -0.1, max: 0.15, step: 0.001, pct: true };
-  } else {
+  } else if (kind === "param") {
     t.valeur = { tex, label: nom, value: 1, min: 0, max: 10, step: 0.05 };
   }
   return t;
@@ -130,29 +103,47 @@ export function removeNode(m, id) {
 export function linkKind(m, L) {
   if (L.toLink) return "modulation";
   if (L.from === L.to) return "boucle";
-  return getNode(m, L.to).kind === "stock" ? "terme" : "facteur";
+  const k = getNode(m, L.to).kind;
+  return k === "stock" ? "terme" : k === "frein" ? "mesure" : "facteur";
 }
 
 export const loopOf = (m, id) => m.links.find((L) => !L.toLink && L.from === id && L.to === id);
 
+/** Ce que mesure un frein (lien depuis un stock ou une variable) et son maximum (lien depuis un paramètre). */
+export function brakeInputs(m, id) {
+  const ins = m.links.filter((L) => !L.toLink && L.to === id);
+  const kindOf = (L) => getNode(m, L.from)?.kind;
+  return { x: ins.find((L) => kindOf(L) !== "param"), max: ins.find((L) => kindOf(L) === "param") };
+}
+
 /** Renvoie un message d'erreur (en français) si la flèche est impossible, sinon null. */
 export function checkLink(m, spec) {
   const A = getNode(m, spec.from);
-  if (!A) return "Commencez la flèche sur une variable.";
+  if (!A) return "Commencez la flèche sur une brique.";
   if (spec.toLink) {
     const T = getLink(m, spec.toLink);
     if (!T) return "Flèche introuvable.";
-    if (T.toLink) return "On ne peut pas moduler une flèche qui en module déjà une autre.";
-    if (A.kind !== "param") return "Seul un paramètre peut se poser sur une flèche.";
-    if (linkKind(m, T) !== "boucle") return "Un paramètre se pose sur une boucle, pour plafonner la croissance.";
-    if (m.links.some((L) => L.from === A.id && L.toLink === T.id)) return "Cette flèche existe déjà.";
+    if (A.kind === "param") return `Un maximum agit à travers un frein : reliez ${A.nom.toLowerCase()} à un frein, puis le frein à la boucle.`;
+    if (A.kind !== "frein") return "Seul un frein se pose sur une flèche.";
+    if (T.toLink || linkKind(m, T) !== "boucle") return "Un frein se pose sur une boucle.";
+    if (m.links.some((L) => L.from === A.id && L.toLink === T.id)) return "Ce frein est déjà sur cette boucle.";
     return null;
   }
   const B = getNode(m, spec.to);
-  if (!B) return "Terminez la flèche sur une variable ou sur une flèche.";
-  if (B.kind === "param") return "Un paramètre est constant : aucune flèche ne peut y arriver.";
-  if (A.id === B.id && A.kind === "param") return "Un paramètre ne peut pas boucler sur lui-même.";
-  if (A.id === B.id && !loopTpl(A)) return "Cette variable ne peut pas boucler sur elle-même.";
+  if (!B) return "Terminez la flèche sur une brique ou sur une boucle.";
+  if (A.id === B.id) {
+    if (!loopTpl(A)) return `${A.nom} ne peut pas boucler sur elle-même.`;
+  } else {
+    if (B.kind === "param") return "Un paramètre est constant : aucune flèche ne peut y arriver.";
+    if (A.kind === "frein") return "Un frein se pose sur une boucle : lâchez la flèche sur la boucle.";
+    if (A.kind === "param" && B.kind === "var")
+      return "Un paramètre est constant : il ne fait pas varier une variable. Il peut alimenter un stock ou servir de maximum à un frein.";
+    if (B.kind === "frein") {
+      const { x, max } = brakeInputs(m, B.id);
+      if (A.kind === "param" && max) return `${B.nom} a déjà un maximum.`;
+      if (A.kind !== "param" && x) return `${B.nom} mesure déjà une grandeur.`;
+    }
+  }
   if (m.links.some((L) => !L.toLink && L.from === A.id && L.to === B.id)) return "Cette flèche existe déjà.";
   return null;
 }
@@ -161,50 +152,20 @@ export function addLink(m, spec) {
   const err = checkLink(m, spec);
   if (err) return { err };
   const id = `L${m.seq++}`;
-  const L = { id, from: spec.from, to: spec.to ?? null, toLink: spec.toLink ?? null,
-    form: null, sign: 1, params: {} };
+  const L = { id, from: spec.from, to: spec.to ?? null, toLink: spec.toLink ?? null, sign: 1, params: {} };
   m.links.push(L);
   const kind = linkKind(m, L);
-  if (kind === "boucle") {
-    L.form = "exponentielle";
-    L.params.taux = mkParam(m, `${id}.taux`, loopTpl(getNode(m, L.from)));
-  } else if (kind === "terme") {
-    L.form = "lineaire";
-    L.sign = spec.sign ?? (getNode(m, L.from).kind === "param" ? 1 : -1);
-  } else if (kind === "facteur") {
-    L.form = spec.form ?? "proportionnel";
-  } else {
-    const T = getLink(m, L.toLink);
-    const role = getNode(m, L.from).lib ? LIB[getNode(m, L.from).lib]?.role : null;
-    L.form = role ?? (linkKind(m, T) === "boucle" ? "logistique" : "diviseur");
-  }
-  setFormParams(m, L);
+  const A = getNode(m, L.from);
+  if (kind === "boucle") L.params.taux = mkParam(m, `${id}.taux`, loopTpl(A));
+  else if (kind === "terme") L.sign = spec.sign ?? (A.kind === "param" ? 1 : -1);
+  else if (kind === "mesure") L.sign = A.kind === "param" ? 1 : -1; // plus de X, moins de place
   return { link: L };
 }
 
-function formDef(m, L) {
-  const kind = linkKind(m, L);
-  if (kind === "facteur") return FORMES.facteur[L.form];
-  if (kind === "modulation") return FORMES.modulation[L.form];
-  return null;
-}
-
-function setFormParams(m, L) {
-  for (const k of Object.keys(L.params)) {
-    if (k === "taux") continue;
-    delete m.params[L.params[k]];
-    delete L.params[k];
-  }
-  const F = formDef(m, L);
-  if (F?.params) for (const [k, tpl] of Object.entries(F.params)) L.params[k] = mkParam(m, `${L.id}.${k}`, tpl);
-}
-
-export function setForm(m, L, form) {
-  L.form = form;
-  setFormParams(m, L);
-}
-
 // ---------- Simulation ----------
+//
+// Une variable C qui suit R et croît (boucle g, freins L) : C = G · R/R_0, avec
+// dG/dt = g G ∏L. C'est exactement dC/dt = g C ∏L + (C/R) dR/dt, sans avoir à dériver R.
 
 export function compile(m) {
   const N = Object.fromEntries(m.nodes.map((n) => [n.id, n]));
@@ -213,68 +174,50 @@ export function compile(m) {
   const stocks = m.nodes.filter((n) => n.kind === "stock");
   const vars = m.nodes.filter((n) => n.kind === "var");
   const pars = m.nodes.filter((n) => n.kind === "param");
-  const mods = (Lid) => links.filter((M) => M.toLink === Lid);
-  const incoming = (id) => links.filter((L) => !L.toLink && L.to === id && L.from !== id);
+  const freins = m.nodes.filter((n) => n.kind === "frein");
+  const brakesOn = (Lid) => links.filter((M) => M.toLink === Lid && N[M.from]?.kind === "frein");
+  const factors = (id) => links.filter((L) => !L.toLink && L.to === id && L.from !== id);
 
-  const idx = {}, y0 = [], keys = [];
-  for (const s of stocks) { idx[s.id] = y0.length; y0.push(pv(s.params.init)); keys.push(s.id); }
-  for (const v of vars) if (loopOf(m, v.id)) {
-    idx[`${v.id}#base`] = y0.length; y0.push(pv(v.params.base)); keys.push(`${v.id}#base`);
-  }
+  const idx = {}, y0 = [];
+  for (const s of stocks) { idx[s.id] = y0.length; y0.push(pv(s.params.init)); }
+  for (const v of vars) if (loopOf(m, v.id)) { idx[`${v.id}#g`] = y0.length; y0.push(pv(v.params.base)); }
 
-  // Ordre de calcul des variables (une variable peut dépendre d'une autre).
+  // Ordre de calcul des variables (une variable peut suivre une autre variable).
   const order = [], mark = {};
   let cycle = null;
   const visit = (id) => {
     if (mark[id] === 2) return;
     if (mark[id] === 1) { cycle = id; return; }
     mark[id] = 1;
-    for (const L of incoming(id)) {
-      if (N[L.from].kind === "var") visit(L.from);
-      for (const M of mods(L.id)) if (N[M.from].kind === "var") visit(M.from);
-    }
+    for (const L of factors(id)) if (N[L.from].kind === "var") visit(L.from);
     mark[id] = 2;
     order.push(id);
   };
   vars.forEach((v) => visit(v.id));
   if (cycle) throw new Error("Boucle entre variables sans stock : ajoutez un stock dans la boucle.");
 
-  const ref0 = (id) => {
-    const n = N[id];
-    if (n.kind === "stock") return pv(n.params.init);
-    if (n.kind === "var") return pv(n.params.base);
-    return pv(n.params.valeur);
-  };
-  const fparams = (L) => Object.fromEntries(Object.entries(L.params).map(([k, pid]) => [k, pv(pid)]));
-  const modFactor = (L, X, val) => {
-    let f = 1;
-    for (const M of mods(L.id)) if (!FORMES.modulation[M.form].forme) f *= FORMES.modulation[M.form].f(X, val[M.from]);
-    return f;
-  };
+  const ref0 = (id) => (N[id].kind === "stock" ? pv(N[id].params.init) : pv(N[id].params.base));
+  const brake = (L, val) => brakesOn(L.id).reduce((f, M) => f * val[M.from], 1);
+  const brakeIn = Object.fromEntries(freins.map((f) => [f.id, brakeInputs(m, f.id)]));
 
   function evalAll(y) {
-    const val = {}, base = {};
+    const val = {};
     for (const s of stocks) val[s.id] = y[idx[s.id]];
     for (const p of pars) val[p.id] = pv(p.params.valeur);
-    for (const v of vars) base[v.id] = `${v.id}#base` in idx ? y[idx[`${v.id}#base`]] : pv(v.params.base);
     for (const id of order) {
-      let x = base[id];
-      for (const L of incoming(id)) {
-        const src = Math.max(0, val[L.from]);
-        let r = FORMES.facteur[L.form].f(src / ref0(L.from), fparams(L));
-        for (const form of ["exposant", "saturation"]) {
-          const M = mods(L.id).find((M) => M.form === form);
-          if (M) r = FORMES.modulation[form].f(r, val[M.from]);
-        }
-        x *= r * modFactor(L, src, val);
-      }
+      let x = `${id}#g` in idx ? y[idx[`${id}#g`]] : pv(N[id].params.base);
+      for (const L of factors(id)) x *= Math.max(0, val[L.from]) / ref0(L.from);
       val[id] = x;
     }
-    return { val, base };
+    for (const f of freins) {
+      const { x, max } = brakeIn[f.id];
+      val[f.id] = x && max ? 1 - val[x.from] / val[max.from] : 1;
+    }
+    return val;
   }
 
   function rhs(t, y) {
-    const { val, base } = evalAll(y);
+    const val = evalAll(y);
     const dy = new Float64Array(y.length);
     for (const s of stocks) {
       const S = Math.max(0, val[s.id]);
@@ -282,9 +225,9 @@ export function compile(m) {
       let d = 0;
       for (const L of links) {
         if (L.toLink || L.to !== s.id) continue;
-        if (L.from === s.id) d += pv(L.params.taux) * S * modFactor(L, S, val);
+        if (L.from === s.id) d += pv(L.params.taux) * S * brake(L, val);
         else {
-          const term = L.sign * val[L.from] * modFactor(L, val[L.from], val);
+          const term = L.sign * val[L.from];
           d += term < 0 ? (term * S) / (S + h) : term;
         }
       }
@@ -292,14 +235,12 @@ export function compile(m) {
     }
     for (const v of vars) {
       const L = loopOf(m, v.id);
-      if (!L) continue;
-      const B = base[v.id];
-      dy[idx[`${v.id}#base`]] = pv(L.params.taux) * B * modFactor(L, B, val);
+      if (L) dy[idx[`${v.id}#g`]] = pv(L.params.taux) * y[idx[`${v.id}#g`]] * brake(L, val);
     }
     return dy;
   }
 
-  return { y0, keys, rhs, evalAll };
+  return { y0, rhs, evalAll };
 }
 
 /** Simule le modèle : renvoie t et la série de chaque nœud. */
@@ -311,7 +252,7 @@ export function simulate(m) {
   const y = new Float64Array(sys.y0.length);
   for (let j = 0; j < t.length; j++) {
     for (let i = 0; i < y.length; i++) y[i] = Y[i][j];
-    const { val } = sys.evalAll(y);
+    const val = sys.evalAll(y);
     for (const n of m.nodes) series[n.id][j] = val[n.id];
   }
   return { t, series };
@@ -325,129 +266,43 @@ export const fmtNum = (v, pct = false) => {
   const d = a >= 100 ? 0 : a >= 10 ? 1 : 2;
   return v.toLocaleString("fr-FR", { maximumFractionDigits: d });
 };
-const texNum = (v) => fmtNum(v).replace(",", "{,}").replace(/ | /g, "\\,");
+const texNum = (v) => fmtNum(v).replace(",", "{,}").replace(/ | /g, "\\,");
 
-function texHelpers(m) {
-  const N = Object.fromEntries(m.nodes.map((n) => [n.id, n]));
-  const ptex = (id) => m.params[id].tex;
-  const baseTex = (n) => ptex(n.params.base);
-  const valTex = (id) => {
-    const n = N[id];
-    return n.kind === "param" ? ptex(n.params.valeur) : n.tex;
-  };
-  const ref0Tex = (id) => {
-    const n = N[id];
-    if (n.kind === "stock") return ptex(n.params.init);
-    if (n.kind === "var") return baseTex(n);
-    return ptex(n.params.valeur);
-  };
-  // modulations d'une flèche : facteurs au numérateur / dénominateur
-  const modsTex = (L, X) => {
-    const num = [], den = [];
-    for (const M of m.links.filter((M) => M.toLink === L.id)) {
-      const P = valTex(M.from);
-      if (FORMES.modulation[M.form].forme) continue;
-      if (M.form === "logistique") num.push(`\\left(1-\\frac{${X}}{${P}}\\right)`);
-      else den.push(P);
-    }
-    return { num, den };
-  };
-  const product = (parts, den) => {
-    const num = parts.filter(Boolean).join("\\,") || "1";
-    return den.length ? `\\frac{${num}}{${den.join("\\,")}}` : num;
-  };
-  const factorTex = (L) => {
-    const r = `\\frac{${valTex(L.from)}}{${ref0Tex(L.from)}}`;
-    let f = r;
-    if (L.form === "puissance") f = `\\left(${r}\\right)^{${ptex(L.params.alpha)}}`;
-    if (L.form === "saturant") {
-      const k = ptex(L.params.k);
-      f = `\\frac{(1+${k})\\,${r}}{${k}+${r}}`;
-    }
-    const shaper = (form) => m.links.find((M) => M.toLink === L.id && M.form === form);
-    const e = shaper("exposant"), s = shaper("saturation");
-    if (e) f = `\\left(${f}\\right)^{${valTex(e.from)}}`;
-    if (s) { const k = valTex(s.from); f = `\\frac{(1+${k})\\,${f}}{${k}+${f}}`; }
-    const { num, den } = modsTex(L, valTex(L.from));
-    return { parts: [f, ...num], den };
-  };
-  return { N, ptex, baseTex, valTex, modsTex, product, factorTex };
-}
-
-/** Les équations d'un nœud, en LaTeX (une ou deux lignes). */
+/** L'équation d'un nœud, en LaTeX : une équation différentielle pour ce qui change. */
 export function equations(m, id) {
-  const H = texHelpers(m);
-  const n = H.N[id];
+  const N = Object.fromEntries(m.nodes.map((n) => [n.id, n]));
+  const n = N[id];
   if (!n) return [];
-  if (n.kind === "param") return [`${H.ptex(n.params.valeur)} = ${texNum(m.params[n.params.valeur].value)}`];
-
-  if (n.kind === "stock") {
-    const terms = [];
-    for (const L of m.links) {
-      if (L.toLink || L.to !== id) continue;
-      if (L.from === id) {
-        const { num, den } = H.modsTex(L, n.tex);
-        terms.push({ s: 1, t: H.product([H.ptex(L.params.taux), n.tex, ...num], den) });
-      } else {
-        const { num, den } = H.modsTex(L, H.valTex(L.from));
-        terms.push({ s: L.sign, t: H.product([H.valTex(L.from), ...num], den) });
-      }
-    }
+  const ptex = (pid) => m.params[pid].tex;
+  const valTex = (nid) => (N[nid].kind === "param" ? ptex(N[nid].params.valeur) : N[nid].tex);
+  const loopTerm = (L, X) => [ptex(L.params.taux), X,
+    ...m.links.filter((M) => M.toLink === L.id).map((M) => N[M.from].tex)].join("\\,");
+  const sum = (terms) => {
     terms.sort((a, b) => b.s - a.s); // les termes positifs d'abord
-    let rhs = terms.map((x, i) => (i ? (x.s < 0 ? " - " : " + ") : x.s < 0 ? "-" : "") + x.t).join("");
-    if (!rhs) rhs = "0";
-    return [`\\frac{d${n.tex}}{dt} = ${rhs}`];
-  }
+    return terms.map((x, i) => (i ? (x.s < 0 ? " - " : " + ") : x.s < 0 ? "-" : "") + x.t).join("") || "0";
+  };
+  const d = (X) => `\\frac{d${X}}{dt}`;
 
-  // variable : sans boucle, la base est le paramètre X_0 ; avec boucle, elle évolue
-  // (on la note \bar{X}, partant de X_0).
-  const loop = loopOf(m, id);
-  const B = loop ? `\\bar{${n.tex}}` : H.baseTex(n);
-  const parts = [B], den = [];
+  if (n.kind === "param") return [`${ptex(n.params.valeur)} = ${texNum(m.params[n.params.valeur].value)}`];
+  if (n.kind === "frein") {
+    const { x, max } = brakeInputs(m, id);
+    return [`${n.tex} = 1 - \\frac{${x ? valTex(x.from) : "\\square"}}{${max ? valTex(max.from) : "\\square"}}`];
+  }
+  const terms = [];
   for (const L of m.links) {
-    if (L.toLink || L.to !== id || L.from === id) continue;
-    const f = H.factorTex(L);
-    parts.push(...f.parts);
-    den.push(...f.den);
+    if (L.toLink || L.to !== id) continue;
+    if (L.from === id) terms.unshift({ s: 1, t: loopTerm(L, n.tex) }); // la boucle d'abord
+    else if (n.kind === "stock") terms.push({ s: L.sign, t: valTex(L.from) });
+    else terms.push({ s: 1, t: `\\frac{${n.tex}}{${valTex(L.from)}}\\,${d(valTex(L.from))}` });
   }
-  if (loop && parts.length === 1 && !den.length) {
-    // C n'a que sa boucle : dC/dt = g C suffit.
-    const { num, den: d2 } = H.modsTex(loop, n.tex);
-    return [`\\frac{d${n.tex}}{dt} = ${H.product([H.ptex(loop.params.taux), n.tex, ...num], d2)}`];
-  }
-  if (loop) {
-    // C a d'autres facteurs : on écrit la croissance de sa base sous forme explicite
-    // (C_0 e^{gt}, ou la solution logistique avec un plafond), sans variable intermédiaire.
-    const G = growthTex(m, H, n, loop);
-    if (G) return [`${n.tex} = ${H.product([G, ...parts.slice(1)], den)}`];
-  }
-  const lines = [`${n.tex} = ${H.product(parts, den)}`];
-  if (loop) {
-    const { num, den: d2 } = H.modsTex(loop, B);
-    lines.push(`\\frac{d${B}}{dt} = ${H.product([H.ptex(loop.params.taux), B, ...num], d2)},\\quad ${B}(0) = ${H.baseTex(n)}`);
-  }
-  return lines;
-}
-
-/** Base d'une variable qui croît : forme explicite si elle existe, sinon null. */
-function growthTex(m, H, n, loop) {
-  const C0 = H.baseTex(n), g = H.ptex(loop.params.taux);
-  const mods = m.links.filter((M) => M.toLink === loop.id);
-  const logi = mods.filter((M) => M.form === "logistique");
-  const divs = mods.filter((M) => M.form === "diviseur").map((M) => H.valTex(M.from));
-  if (logi.length > 1 || mods.length !== logi.length + divs.length) return null;
-  const rate = divs.length ? `\\frac{${g}\\,t}{${divs.join("\\,")}}` : `${g}\\,t`;
-  const E = `e^{${rate}}`;
-  if (!logi.length) return `${C0}\\,${E}`;
-  const P = H.valTex(logi[0].from);
-  return `\\frac{${C0}\\,${E}}{1+\\frac{${C0}}{${P}}\\left(${E}-1\\right)}`;
+  return [`${d(n.tex)} = ${sum(terms)}`];
 }
 
 /** Le système complet, pour l'export. */
 export function systemTex(m) {
   const lines = [];
-  for (const n of m.nodes.filter((n) => n.kind === "stock")) lines.push(...equations(m, n.id));
-  for (const n of m.nodes.filter((n) => n.kind === "var")) lines.push(...equations(m, n.id));
+  for (const k of ["stock", "var", "frein"])
+    for (const n of m.nodes.filter((n) => n.kind === k)) lines.push(...equations(m, n.id));
   const params = Object.values(m.params).map((p) => `${p.tex} = ${p.pct ? texNum(p.value * 100) + "\\,\\%" : texNum(p.value)}`);
   return { lines, params };
 }

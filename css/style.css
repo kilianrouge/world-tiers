@@ -11,6 +11,8 @@
   --ocre-fond: #F8F3E1;
   --ocre-bord: #DCCB8E;
   --brique: #A9452D;
+  --brique-fond: #F7E9E4;
+  --brique-bord: #DDB3A6;
   --texte: #1A2226;
   --texte-2: #5C676B;
   --texte-3: #949DA0;
@@ -106,6 +108,7 @@ h1, h2, h3, p { margin: 0; }
 .node.var .shape { fill: var(--surface); stroke: var(--petrole); stroke-width: 1.8; }
 .node.stock .shape { fill: var(--petrole); }
 .node.param .shape { fill: var(--ocre-fond); stroke: var(--ocre-bord); stroke-width: 1.2; }
+.node.frein .shape { fill: var(--brique-fond); stroke: var(--brique-bord); stroke-width: 1.2; }
 .node .ring { fill: none; stroke: var(--petrole); stroke-width: 1.5; stroke-opacity: .45; }
 .node.target .ring { stroke-opacity: .8; stroke-dasharray: 4 3; }
 .node .sym { font-family: var(--math); font-style: italic; pointer-events: none; }
@@ -113,6 +116,7 @@ h1, h2, h3, p { margin: 0; }
 .node.var .sym { fill: var(--petrole-fonce); }
 .node.stock .sym { fill: #fff; }
 .node.param .sym { fill: var(--ocre-encre); }
+.node.frein .sym { fill: var(--brique); }
 .node .nom { font-family: var(--police); font-size: 12px; fill: var(--texte-2); pointer-events: none; }
 .node.selected .nom { fill: var(--texte); }
 
@@ -252,7 +256,7 @@ input[type=range]::-moz-range-thumb { width: 11px; height: 11px; border-radius: 
 .apercu { position: absolute; right: 8px; top: 0; bottom: 0; display: grid; place-items: center; color: var(--texte); }
 .apercu:empty { display: none; }
 
-.types { border: 0; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.types { border: 0; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
 .types legend { padding: 0; }
 .type-carte { position: relative; display: grid; gap: 2px; align-content: start; padding: 10px; cursor: pointer; border: 1px solid var(--bord); border-radius: 7px; }
 .type-carte input { position: absolute; opacity: 0; }
@@ -265,6 +269,8 @@ input[type=range]::-moz-range-thumb { width: 11px; height: 11px; border-radius: 
 .type-ico.stock .ico rect { fill: var(--petrole); }
 .type-ico.param { color: var(--ocre); }
 .type-ico.param .ico rect { fill: var(--ocre-fond); }
+.type-ico.frein { color: var(--brique); }
+.type-ico.frein .ico path { fill: var(--brique-fond); }
 .type-nom { font-weight: 500; font-size: 13.5px; margin-top: 4px; }
 .type-aide { font-size: 12px; color: var(--texte-2); line-height: 1.35; }
 
@@ -279,6 +285,7 @@ input[type=range]::-moz-range-thumb { width: 11px; height: 11px; border-radius: 
 .lib-sym.stock { background: var(--petrole); color: #fff; }
 .lib-sym.var { border: 1.5px solid var(--petrole); border-radius: 16px; width: 32px; justify-self: center; color: var(--petrole-fonce); }
 .lib-sym.param { background: var(--ocre-fond); border: 1px solid var(--ocre-bord); border-radius: 16px; color: var(--ocre-encre); }
+.lib-sym.frein { background: var(--brique-fond); border: 1px solid var(--brique-bord); border-radius: 4px; color: var(--brique); }
 .lib-texte { display: grid; min-width: 0; }
 .lib-texte b { font-weight: 500; }
 .lib-texte span { font-size: 12.5px; color: var(--texte-2); }

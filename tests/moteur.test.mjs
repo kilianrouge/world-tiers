@@ -14,9 +14,16 @@ const BUILD = [
   (m) => addLink(m, { from: "C", to: "R" }),
   (m) => addLink(m, { from: "C", to: "C" }),
   (m) => addLink(m, { from: "R", to: "R" }),
-  (m) => { addNode(m, "Rmax"); addLink(m, { from: "Rmax", toLink: loopOf(m, "R").id }); },
-  (m) => { addNode(m, "Cmax"); addLink(m, { from: "Cmax", toLink: loopOf(m, "C").id }); },
+  (m) => brake(m, "R"),
+  (m) => brake(m, "C"),
 ];
+// Frein : L = 1 − X/X_max, relié à la grandeur, à son maximum, puis posé sur la boucle.
+function brake(m, X) {
+  addNode(m, `${X}max`); addNode(m, `L${X}`);
+  addLink(m, { from: X, to: `L${X}` });
+  addLink(m, { from: `${X}max`, to: `L${X}` });
+  addLink(m, { from: `L${X}`, toLink: loopOf(m, X).id });
+}
 const scenario = (k) => { const m = initialModel(); for (let i = 1; i <= k; i++) BUILD[i](m); return m; };
 
 const at = (res, id, t) => res.series[id][Math.round(t / 0.5)];
@@ -35,7 +42,7 @@ function check(m, ref, label) {
 test("C seule : constante", () => {
   assert.ok(simulate(scenario(0)).series.C.every((v) => v === 1));
 });
-for (const k of [1, 2, 3, 4, 5, 6]) test(`configuration ${k} identique au prototype`, () => check(scenario(k), REF[`s${k}`], `config ${k}`));
+for (const k of [1, 2, 3, 4, 5]) test(`configuration ${k} identique au prototype`, () => check(scenario(k), REF[`s${k}`], `config ${k}`));
 test("capacité de charge avec g = 0 : plateau", () => {
   const m = scenario(5);
   m.params[loopOf(m, "C").params.taux].value = 0;
@@ -44,30 +51,40 @@ test("capacité de charge avec g = 0 : plateau", () => {
 
 test("l'ordre de construction ne change rien", () => {
   const m = initialModel();
-  addNode(m, "R"); addNode(m, "Rmax");
+  addNode(m, "R"); addNode(m, "Rmax"); addNode(m, "LR");
+  addLink(m, { from: "Rmax", to: "LR" });
   addLink(m, { from: "R", to: "R" });
-  addLink(m, { from: "Rmax", toLink: loopOf(m, "R").id });
+  addLink(m, { from: "LR", toLink: loopOf(m, "R").id });
+  addLink(m, { from: "R", to: "LR" });
   addLink(m, { from: "C", to: "C" });
   addLink(m, { from: "C", to: "R" });
   addLink(m, { from: "R", to: "C" });
   check(m, REF.s5, "ordre inversé");
 });
 
-test("équations : sans boucle, C_0 ; boucle seule, dC/dt = gC", () => {
-  assert.deepEqual(equations(scenario(0), "C"), ["C = C_0"]);
-  assert.deepEqual(equations(scenario(2), "C"), ["C = C_0\\,\\frac{R}{R_0}"]);
-  const m = initialModel();
-  addLink(m, { from: "C", to: "C" });
-  assert.deepEqual(equations(m, "C"), ["\\frac{dC}{dt} = g\\,C"]);
+test("équations : toujours une équation différentielle", () => {
+  assert.deepEqual(equations(scenario(0), "C"), ["\\frac{dC}{dt} = 0"]);
+  assert.deepEqual(equations(scenario(1), "C"), ["\\frac{dC}{dt} = \\frac{C}{R}\\,\\frac{dR}{dt}"]);
+  assert.deepEqual(equations(scenario(3), "C"), ["\\frac{dC}{dt} = g\\,C + \\frac{C}{R}\\,\\frac{dR}{dt}"]);
+  const m = scenario(6);
+  assert.deepEqual(equations(m, "C"), ["\\frac{dC}{dt} = g\\,C\\,L_C + \\frac{C}{R}\\,\\frac{dR}{dt}"]);
+  assert.deepEqual(equations(m, "R"), ["\\frac{dR}{dt} = r\\,R\\,L_R - C"]);
+  assert.deepEqual(equations(m, "LR"), ["L_R = 1 - \\frac{R}{R_{max}}"]);
+  const m2 = scenario(4); addNode(m2, "LR");
+  assert.deepEqual(equations(m2, "LR"), ["L_R = 1 - \\frac{\\square}{\\square}"]);
 });
 
-test("équations", () => {
+test("(C/R) dR/dt : C suit bien les variations de R", () => {
   const m = scenario(6);
-  assert.deepEqual(equations(m, "C"), [
-    "C = \\frac{C_0\\,e^{g\\,t}}{1+\\frac{C_0}{C_{max}}\\left(e^{g\\,t}-1\\right)}\\,\\frac{R}{R_0}",
-  ]);
-  assert.deepEqual(equations(scenario(3), "C"), ["C = C_0\\,e^{g\\,t}\\,\\frac{R}{R_0}"]);
-  assert.deepEqual(equations(m, "R"), ["\\frac{dR}{dt} = r\\,R\\,\\left(1-\\frac{R}{R_{max}}\\right) - C"]);
+  const { t, series: { C, R } } = simulate(m);
+  const g = 0.03, Cmax = 2;
+  let worst = 0;
+  for (let j = 20; j < t.length - 20; j += 10) {
+    const dC = (C[j + 1] - C[j - 1]) / 1, dR = (R[j + 1] - R[j - 1]) / 1;
+    const rhs = g * C[j] * (1 - C[j] / Cmax) + (C[j] / R[j]) * dR;
+    worst = Math.max(worst, Math.abs(dC - rhs) / Math.max(1e-3, Math.abs(C[j])));
+  }
+  assert.ok(worst < 1e-3, `écart ${worst}`);
 });
 
 test("gestes impossibles refusés", () => {
@@ -76,7 +93,7 @@ test("gestes impossibles refusés", () => {
   assert.ok(addLink(m, { from: "R", to: "C" }).err, "doublon");
 });
 
-test("supprimer la boucle de R retire aussi sa modulation", () => {
+test("supprimer la boucle de R retire aussi son frein", () => {
   const m = scenario(5);
   removeLink(m, loopOf(m, "R").id);
   assert.equal(m.links.filter((L) => L.toLink).length, 0);
@@ -86,23 +103,28 @@ test("supprimer la boucle de R retire aussi sa modulation", () => {
 test("supprimer R retire toutes ses flèches", () => {
   const m = scenario(5);
   removeNode(m, "R");
-  assert.deepEqual(m.links.map((L) => [L.from, L.to]), [["C", "C"]]);
+  assert.deepEqual(m.links.map((L) => [L.from, L.to]), [["C", "C"], ["Rmax", "LR"]]);
   assert.ok(!Object.keys(m.params).some((k) => k.startsWith("R.")));
   simulate(m);
 });
 
-test("un paramètre ne se pose que sur une boucle", () => {
+test("un maximum passe par un frein, un frein se pose sur une boucle", () => {
   const m = scenario(4);
-  addNode(m, "Cmax");
+  addNode(m, "Cmax"); addNode(m, "LC");
   const rc = m.links.find((L) => L.from === "R" && L.to === "C");
-  assert.ok(addLink(m, { from: "Cmax", toLink: rc.id }).err, "pas sur une flèche R → C");
-  assert.ok(!addLink(m, { from: "Cmax", toLink: loopOf(m, "C").id }).err, "sur la boucle de C");
+  assert.ok(addLink(m, { from: "Cmax", toLink: loopOf(m, "C").id }).err, "pas de paramètre sur une boucle");
+  assert.ok(addLink(m, { from: "LC", toLink: rc.id }).err, "pas de frein sur R → C");
+  assert.ok(addLink(m, { from: "LC", to: "C" }).err, "pas de frein vers une variable");
+  assert.ok(addLink(m, { from: "Cmax", to: "C" }).err, "pas de paramètre vers une variable");
+  assert.ok(!addLink(m, { from: "C", to: "LC" }).err);
+  assert.ok(addLink(m, { from: "R", to: "LC" }).err, "un frein ne mesure qu'une grandeur");
+  assert.ok(!addLink(m, { from: "LC", toLink: loopOf(m, "C").id }).err);
 });
 
-test("C_max sur la boucle de C : plateau de C non nul", () => {
+test("frein sur C : plateau C = C_max", () => {
   const m = scenario(6);
-  const C = simulate(m).series.C;
-  assert.ok(C.at(-1) > 2 && Math.abs(C.at(-1) - C.at(-41)) < 0.05, `C(200) = ${C.at(-1)}`);
+  const { series: { C, R } } = simulate(m);
+  assert.ok(Math.abs(C.at(-1) - 2) < 0.06 && C.at(-1) - C.at(-101) < 0.06 && R.at(-1) > 100, `C(200) = ${C.at(-1)}, R(200) = ${R.at(-1)}`);
 });
 
 test("brique libre : un stock de pollution alimenté par C", () => {
@@ -115,7 +137,7 @@ test("brique libre : un stock de pollution alimenté par C", () => {
   assert.ok(!addLink(m, { from: "P", to: "P" }).err, "boucle sur une brique libre");
   const res = simulate(m);
   assert.ok(res.series.P.at(-1) > 100);
-  assert.deepEqual(equations(m, "P"), ["\\frac{dP}{dt} = C + r_{P}\\,P"]);
+  assert.deepEqual(equations(m, "P"), ["\\frac{dP}{dt} = r_{P}\\,P + C"]);
   const P2 = addNode(m, null, 0, 0, { nom: "Autre", tex: "P", kind: "param" });
   assert.equal(P2.id, "P2");
 });
@@ -125,5 +147,5 @@ test("brique libre avec indice : pas de double indice", () => {
   const K = addNode(m, null, 0, 0, { nom: "Capital", tex: "K_1", kind: "stock" });
   assert.equal(m.params[K.params.init].tex, "{K_1}_0");
   addLink(m, { from: K.id, to: "C" });
-  assert.deepEqual(equations(m, "C"), ["C = C_0\\,\\frac{K_1}{{K_1}_0}"]);
+  assert.deepEqual(equations(m, "C"), ["\\frac{dC}{dt} = \\frac{C}{K_1}\\,\\frac{dK_1}{dt}"]);
 });

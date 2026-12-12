@@ -6,7 +6,7 @@ Pas de parcours imposé : les élèves explorent, l'enseignant donne des conseil
 Trois outils, dans la barre au-dessus du schéma :
 
 - **flèche** (V) : sélectionner, déplacer une brique, déplacer la vue ;
-- **crayon** (L) : tirer un lien d'une brique à une autre (revenir sur la brique : boucle ; d'un paramètre vers une boucle : plafond) ;
+- **crayon** (L) : tirer un lien d'une brique à une autre (revenir sur la brique : boucle ; d'un frein vers une boucle : la freiner) ;
 - **+** (A) : ajouter une brique. En mode **guidé**, on choisit dans la bibliothèque (la brique suivante est proposée) ;
   en mode **libre**, on peut aussi créer sa brique (nom, symbole, type : stock, variable ou paramètre).
 

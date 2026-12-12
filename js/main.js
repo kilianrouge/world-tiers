@@ -2,13 +2,13 @@
 
 import { LIB } from "./library.js";
 import { simulate, addNode, addLink, getNode, getLink, linkKind, removeNode, removeLink,
-  equations, systemTex, FORMES, fmtNum, loopOf, initialModel } from "./model.js";
+  equations, systemTex, fmtNum, loopOf, initialModel, brakeInputs, VERSION } from "./model.js";
 import { createCanvas } from "./canvas.js";
 import { drawChart } from "./chart.js";
 import { shareUrl, readHash, latexDocument, download } from "./share.js";
 import { icone, poserIcones } from "./icones.js";
 
-const KEY = "world-tiers:modele:v2";
+const KEY = `world-tiers:modele:v${VERSION}`;
 const KEY_MODE = "world-tiers:mode";
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -30,10 +30,11 @@ const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&l
 
 const TYPES = {
   stock: { nom: "Stock", aide: "S'accumule au fil du temps : une ressource, un capital." },
-  var: { nom: "Variable", aide: "Calculée à chaque instant : une consommation, un prix." },
-  param: { nom: "Paramètre", aide: "Une constante : un plafond, un seuil." },
+  var: { nom: "Variable", aide: "Croît d'elle-même ou suit d'autres grandeurs : une consommation, un prix." },
+  param: { nom: "Paramètre", aide: "Une constante : un maximum, un seuil." },
+  frein: { nom: "Frein", aide: "1 − X/X_max : ralentit une boucle quand X approche de son maximum." },
 };
-const KINDS = { boucle: "Boucle", terme: "Terme du stock", facteur: "Facteur", modulation: "Modulation" };
+const KINDS = { boucle: "Boucle", terme: "Terme du stock", facteur: "Influence", mesure: "Entrée du frein", modulation: "Frein sur la boucle" };
 
 // ---------- état ----------
 
@@ -59,7 +60,7 @@ function load() {
   }
   try {
     const m = JSON.parse(localStorage.getItem(KEY));
-    if (m?.v === 2 && Array.isArray(m.nodes)) return m;
+    if (m?.v === VERSION && Array.isArray(m.nodes)) return m;
   } catch { /* stockage indisponible */ }
   return initialModel();
 }
@@ -129,7 +130,7 @@ function setMode(mode) {
 
 const CONSIGNES = {
   select: "",
-  link: "Tirez d'une brique à une autre · revenez dessus : boucle · d'un paramètre vers une boucle : plafond",
+  link: "Tirez d'une brique à une autre · revenez dessus : boucle · d'un frein vers une boucle : la freiner",
 };
 let consigneTimer = null;
 function setTool(t) {
@@ -345,6 +346,14 @@ function panelHtml() {
     const n = getNode(S.m, S.sel.id);
     let h = headerHtml(`${tex(n.tex)} <span class="nom">${esc(n.nom)}</span>`, TYPES[n.kind].nom);
     if (n.kind === "param") return h + eqBlock(n.id) + slider(n.params.valeur);
+    if (n.kind === "frein") {
+      const { x, max } = brakeInputs(S.m, n.id);
+      const posé = S.m.links.some((M) => M.from === n.id && M.toLink);
+      const manque = [!x && "une flèche depuis la grandeur à freiner (un stock ou une variable)",
+        !max && "une flèche depuis son maximum (un paramètre)",
+        !posé && "une flèche de ce frein vers la boucle à ralentir"].filter(Boolean);
+      if (manque.length) h += `<p class="note">À relier : ${manque.join(" ; ")}.</p>`;
+    }
     return h + graphBlock() + eqBlock(n.id);
   }
   const L = getLink(S.m, S.sel.id);
@@ -352,24 +361,25 @@ function panelHtml() {
   const A = getNode(S.m, L.from);
   const B = getNode(S.m, L.toLink ? getLink(S.m, L.toLink).to : L.to);
   const titre = kind === "boucle" ? `Boucle sur ${tex(A.tex)}`
-    : kind === "modulation" ? `${tex(A.tex)} sur la flèche vers ${tex(B.tex)}`
+    : kind === "modulation" ? `${tex(A.tex)} sur la boucle de ${tex(B.tex)}`
     : `${tex(A.tex)} → ${tex(B.tex)}`;
   let h = headerHtml(titre, KINDS[kind]);
   if (kind === "facteur") {
-    h += `<p class="note">Proportionnelle : si ${tex(A.tex)} double, ${tex(B.tex)} double.</p>`;
+    h += `<p class="note">${tex(B.tex)} suit les variations de ${tex(A.tex)} : si ${tex(A.tex)} baisse de 10 %,
+      ${tex(B.tex)} baisse de 10 %. D'où le terme ${tex(`\\frac{${B.tex}}{${A.tex}}\\,\\frac{d${A.tex}}{dt}`)}.</p>`;
+  }
+  if (kind === "mesure") {
+    h += `<p class="note">${A.kind === "param"
+      ? `${tex(A.tex)} est le maximum du frein ${tex(B.tex)}.`
+      : `${tex(B.tex)} mesure ${tex(A.tex)} : plus ${tex(A.tex)} est grand, plus le frein serre.`}</p>`;
   }
   if (kind === "modulation") {
-    const P = tex(getNode(S.m, L.from).tex);
-    const aide = {
-      logistique: `Plafond : la croissance ralentit puis s'arrête quand on approche de ${P}.`,
-      diviseur: `La flèche est divisée par ${P}.`,
-      exposant: `La flèche devient une puissance ${P} de sa source.`,
-      saturation: `La flèche sature : son effet plafonne quand la source est abondante.`,
-    }[L.form];
-    h += `<p class="note">${aide}</p>`;
+    const X = getNode(S.m, getLink(S.m, L.toLink).from);
+    h += `<p class="note">La boucle de ${tex(X.tex)} est multipliée par ${tex(A.tex)} :
+      sa croissance ralentit, et s'arrête quand ${tex(A.tex)} tombe à 0.</p>`;
   }
   if (kind === "boucle" && !S.m.links.some((M) => M.toLink === L.id)) {
-    h += `<p class="note">Croissance sans limite. Pour la plafonner, posez un paramètre (un maximum) sur cette boucle.</p>`;
+    h += `<p class="note">Croissance sans limite. Pour la ralentir, ajoutez un frein et reliez-le à cette boucle.</p>`;
   }
   if (kind === "terme") {
     h += section("Signe", `<div class="segments" role="radiogroup">
