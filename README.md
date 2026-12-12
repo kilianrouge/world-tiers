@@ -8,9 +8,11 @@ Trois outils, dans la barre au-dessus du schéma :
 - **flèche** (V) : sélectionner, déplacer une brique, déplacer la vue ;
 - **crayon** (L) : tirer un lien d'une brique à une autre (revenir sur la brique : boucle ; lâcher sur une flèche : son symbole devient disponible dans le terme de la flèche) ;
 - **+** (A) : ajouter une brique. En mode **guidé**, on choisit dans la bibliothèque (la brique suivante est proposée) ;
-  en mode **libre**, on peut aussi créer sa brique (nom, symbole, type : stock, variable ou paramètre).
+  en mode **libre**, on peut aussi créer sa brique (nom, symbole, type : stock ou variable).
 
 En bas à gauche, l'icône des curseurs (P) affiche ou masque tous les paramètres.
+
+Il n'y a pas de brique « paramètre » : les paramètres naissent des termes des flèches (voir plus bas).
 
 L'enseignant peut imposer le mode dans le lien : `?mode=guide` ou `?mode=libre`.
 Application statique (HTML, CSS, JavaScript sans compilation), pensée pour les master classes :
@@ -39,8 +41,9 @@ npm test
 | Fichier | Rôle |
 |---|---|
 | `js/solver.js` | intégrateur Dormand-Prince 5(4) à pas adaptatif |
-| `js/model.js` | grammaire (stocks, variables, paramètres, flèches), simulation, équations LaTeX |
-| `js/library.js` | bibliothèque de variables (symboles, valeurs par défaut, plages) |
+| `js/model.js` | grammaire (stocks, variables, flèches, paramètres automatiques), simulation, équations LaTeX |
+| `js/library.js` | bibliothèque : briques, relations usuelles entre elles, paramètres connus |
+| `js/calibrage.js` | valeur, plage et légende d'un paramètre nouveau |
 | `js/canvas.js` | schéma interactif : outils sélection et lien |
 | `js/icones.js` | icônes de l'interface |
 | `js/chart.js` | graphe temporel |
@@ -60,3 +63,19 @@ Chaque flèche apporte un terme à l'équation différentielle de sa cible (dX/d
 On l'écrit au clavier dans le panneau de la flèche (« r R (1 - R/R_max) », « -C », « R ») ;
 l'autocomplétion propose les briques reliées à la flèche. Opérateurs : + - * / ^ ** . ( ) [ ],
 multiplication implicite (espace), fonctions exp, ln, log10, sqrt, abs, sin, cos, tan, arcsin, arccos, arctan, sinh, cosh, tanh, floor, ceil, min(a, b, …), max(a, b, …), constante pi. La barre devient rouge si le terme est invalide.
+
+## Paramètres automatiques
+
+Tracer une flèche propose un terme « paramètre × source », et crée le paramètre :
+- entre briques de la bibliothèque, la relation usuelle : C → R : `-C`, boucle sur C : `g C`,
+  R → C : `-eta C^2/R` (C suit R, élasticité η = 1), boucle sur R : `r R (1 - R/R_max)` ;
+- sinon `g_X X` pour une boucle, `a_XY X` pour une flèche X → Y.
+
+Tout nom nouveau tapé dans un terme (une lettre ou un mot grec, avec un indice éventuel : `k`, `R_max`, `Rmax`, `gamma`, `η`)
+devient un paramètre, ajouté à la barre des curseurs avec une valeur, une plage et une légende calculées :
+1. nom connu (`g`, `r`, `delta`, `s`, `eta`, `gamma`, `alpha`, `sigma`, `tau`, `v`) : valeurs de la bibliothèque, légende selon la flèche ;
+2. indice après le nom d'une brique (`R_max`, `C_min`, `P_crit`) : multiple de sa valeur initiale ;
+3. sinon : la valeur qui donne au terme, au départ, une ampleur de 5 % par an de sa cible.
+
+Un paramètre qu'aucun terme n'utilise plus disparaît, sauf si on a bougé son curseur.
+Le nom d'une brique non reliée à la flèche reste refusé (« C n'est pas relié à cette flèche »).

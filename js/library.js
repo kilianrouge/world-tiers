@@ -1,6 +1,7 @@
 // Bibliothèque : tout ce qu'il faut pour qu'une brique ajoutée soit immédiatement
 // utilisable (symbole, plages des curseurs). pos : position par défaut (unités du schéma).
 // L'ordre est celui dans lequel le mode guidé propose les briques.
+// Il n'y a pas de brique « paramètre » : les paramètres naissent des termes des flèches (voir PARAMS).
 
 export const LIB = {
   C: {
@@ -15,28 +16,42 @@ export const LIB = {
     pos: [-210, 40],
     init: { tex: "R_0", label: "Ressource initiale", value: 200, min: 20, max: 1000, step: 10 },
   },
-  g: {
-    kind: "param", tex: "g", nom: "Croissance des besoins",
-    desc: "Le taux auquel la consommation croît d'elle-même. À relier à une boucle sur C.",
-    pos: [420, -150],
-    valeur: { tex: "g", label: "Croissance des besoins", value: 0.03, min: 0, max: 0.08, step: 0.001, pct: true },
-  },
-  r: {
-    kind: "param", tex: "r", nom: "Taux de régénération",
-    desc: "Le taux auquel la ressource se renouvelle. À relier à une boucle sur R.",
-    pos: [-420, -150],
-    valeur: { tex: "r", label: "Taux de régénération", value: 0.05, min: 0, max: 0.15, step: 0.001, pct: true },
-  },
-  Rmax: {
-    kind: "param", tex: "R_{max}", nom: "Capacité de charge",
-    desc: "Le niveau maximal que la ressource peut atteindre.",
-    pos: [-210, -230],
-    valeur: { tex: "R_{max}", label: "Capacité de charge", value: 200, min: 20, max: 1000, step: 10 },
-  },
-  Cmax: {
-    kind: "param", tex: "C_{max}", nom: "Besoins maximaux",
-    desc: "Le niveau où les besoins de consommation saturent.",
-    pos: [210, -230],
-    valeur: { tex: "C_{max}", label: "Besoins maximaux", value: 2, min: 0.2, max: 10, step: 0.1 },
-  },
+};
+
+// Terme proposé à la création d'une flèche entre deux briques de la bibliothèque (source>cible).
+// Les autres flèches proposent « paramètre × source » (g_X X pour une boucle, a_XY X sinon).
+export const RELATIONS = {
+  "C>C": "g C", // les besoins croissent
+  "C>R": "-C", // on prélève ce qu'on consomme
+  "R>C": "-eta C^2/R", // C suit R : C ∝ R^η, soit dC/dt = … + η (C/R) dR/dt avec dR/dt = −C
+  "R>R": "r R (1 - R/R_max)", // régénération logistique
+};
+
+// Paramètres connus, par nom tapé. label(ctx) : ctx = { cible, source, boucle } (noms en minuscules).
+// Un nom inconnu est calibré d'après le terme où il apparaît (voir calibrage.js).
+const taux = (quoi, value, max) => ({ value, min: 0, max, step: 0.001, pct: true,
+  label: ({ cible }) => `${quoi}${cible ? ` (${cible})` : ""}` });
+export const PARAMS = {
+  g: taux("Taux de croissance", 0.03, 0.08),
+  r: taux("Taux de régénération", 0.05, 0.15),
+  delta: taux("Taux de dépréciation", 0.05, 0.15),
+  d: taux("Taux de dépréciation", 0.05, 0.15),
+  n: taux("Taux de croissance démographique", 0.01, 0.05),
+  s: { value: 0.25, min: 0, max: 0.6, step: 0.01, pct: true, label: () => "Taux d'épargne" },
+  eta: { value: 1, min: 0, max: 3, step: 0.05,
+    label: ({ cible, source }) => `Élasticité à la rareté (${source} → ${cible})` },
+  gamma: { value: 2, min: 0, max: 5, step: 0.1, label: () => "Exposant de rareté" },
+  alpha: { value: 0.3, min: 0, max: 1, step: 0.01, label: () => "Élasticité" },
+  sigma: { value: 0.5, min: 0, max: 2, step: 0.05, label: () => "Élasticité de substitution" },
+  tau: { value: 10, min: 1, max: 50, step: 1, label: () => "Délai (années)" },
+  v: { value: 3, min: 0.5, max: 8, step: 0.1, label: () => "Ratio capital / production" },
+};
+
+// Indices reconnus après le nom d'une brique : R_max, C_min, P_crit. k : multiple de la valeur initiale.
+export const SUFFIXES = {
+  max: { k: (X) => (X.kind === "stock" ? 1 : 2), label: (x) => `Niveau maximal (${x})` },
+  min: { k: () => 0.2, label: (x) => `Niveau minimal (${x})` },
+  crit: { k: () => 0.5, label: (x) => `Seuil critique (${x})` },
+  c: { k: () => 0.5, label: (x) => `Seuil critique (${x})` },
+  seuil: { k: () => 0.5, label: (x) => `Seuil (${x})` },
 };

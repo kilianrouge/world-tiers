@@ -1,5 +1,7 @@
-// Expressions saisies au clavier sur une flèche : « r R (1 - R/R_max) », « -C », « C/R dR/dt ».
-// Les noms possibles sont les briques reliées à la flèche ; la multiplication peut être implicite.
+// Expressions saisies au clavier sur une flèche : « r R (1 - R/R_max) », « -C », « g C ».
+// Les noms connus sont les briques reliées à la flèche et les paramètres déjà créés ; un nom nouveau
+// (une lettre, un mot grec, avec un indice éventuel : k, R_max, gamma) devient un nouveau paramètre.
+// La multiplication peut être implicite (« gC » = g × C).
 
 const GREC = { alpha: "α", beta: "β", gamma: "γ", delta: "δ", epsilon: "ε", eta: "η", theta: "θ", kappa: "κ",
   lambda: "λ", mu: "μ", pi: "π", rho: "ρ", sigma: "σ", tau: "τ", phi: "φ", chi: "χ", psi: "ψ", omega: "ω",
@@ -64,7 +66,22 @@ const FONCTIONS = {
 const CONSTANTES = { pi: { tex: "\\pi", v: Math.PI }, "π": { tex: "\\pi", v: Math.PI } };
 export const NOMS_FONCTIONS = Object.keys(FONCTIONS);
 
-function tokenize(src, voc) {
+const NOMS_GRECS = Object.keys(GREC).filter((g) => g !== "pi").sort((a, b) => b.length - a.length);
+const GREC_INV = Object.fromEntries(Object.entries(GREC).map(([k, v]) => [v, k]));
+const indice = (sub) => (sub ? (sub.length > 1 ? `_{${sub}}` : `_${sub}`) : "");
+
+/** Un nom nouveau à la position i : { nom, tex, len } ou null. « R_max », « k2 », « gamma », « η ». */
+function nomNouveau(src, i) {
+  let base = NOMS_GRECS.find((g) => src.startsWith(g, i)), len = base?.length, tex = base && `\\${base}`;
+  if (!base && GREC_INV[src[i]] && GREC_INV[src[i]] !== "pi") { base = GREC_INV[src[i]]; len = 1; tex = `\\${base}`; }
+  if (!base && /[A-Za-z]/.test(src[i])) { base = tex = src[i]; len = 1; }
+  if (!base) return null;
+  const m = src.slice(i + len).match(/^_(?:\{([\p{L}\d]+)\}|([\p{L}\d]+))|^(\d+)/u);
+  const sub = m ? m[1] ?? m[2] ?? m[3] : "";
+  return { nom: base + (sub ? `_${sub}` : ""), tex: tex + indice(sub), len: len + (m ? m[0].length : 0), grec: tex !== base };
+}
+
+function tokenize(src, voc, { nouveaux = false, reserves = new Set() } = {}) {
   const names = voc.flatMap((v) => v.alias.map((a) => ({ a, v }))).sort((x, y) => y.a.length - x.a.length);
   const toks = [];
   let i = 0;
@@ -83,20 +100,32 @@ function tokenize(src, voc) {
       i++; continue;
     }
     const hit = names.find((n) => src.startsWith(n.a, i));
+    const nonRelie = (w) => new Error(`« ${w} » n'est pas relié à cette flèche.`);
+    const nouveau = (nv) => {
+      if (reserves.has(nv.nom) || reserves.has(nv.nom.replace(/_/g, ""))) throw nonRelie(nv.nom);
+      toks.push({ t: "new", nom: nv.nom, tex: nv.tex });
+      i += nv.len;
+    };
+    // « Rmax » sans brique R_max : R_max (et non R × max)
+    const mm = nouveaux && src.slice(i).match(/^([A-Za-z])(max|min)(?![\p{L}\d_(])/u);
+    if (mm && (!hit || hit.a.length < 4)) { nouveau({ nom: `${mm[1]}_${mm[2]}`, tex: `${mm[1]}_{${mm[2]}}`, len: 4 }); continue; }
     const fn = NOMS_FONCTIONS.filter((f) => src.startsWith(f, i)).sort((a, b) => b.length - a.length)[0];
     if (fn && (!hit || fn.length > hit.a.length)) { toks.push({ t: "fn", v: fn }); i += fn.length; continue; }
-    if (hit) { toks.push({ t: "sym", v: hit.v }); i += hit.a.length; continue; }
-    const cst = Object.keys(CONSTANTES).find((k) => src.startsWith(k, i));
+    const cst = !hit && Object.keys(CONSTANTES).find((k) => src.startsWith(k, i));
     if (cst) { toks.push({ t: "cst", v: cst }); i += cst.length; continue; }
+    const nv = nouveaux ? nomNouveau(src, i) : null;
+    // un nom connu, sauf s'il n'est que le début d'un nom nouveau plus long (R dans R_max, r dans rho)
+    if (hit && !(nv && nv.len > hit.a.length && (nv.nom.includes("_") || nv.grec))) { toks.push({ t: "sym", v: hit.v }); i += hit.a.length; continue; }
+    if (nv) { nouveau(nv); continue; }
     const word = src.slice(i).match(/^[\p{L}_][\p{L}\d_]*/u)?.[0] ?? c;
-    throw new Error(`« ${word} » n'est pas relié à cette flèche.`);
+    throw nonRelie(word);
   }
   return toks;
 }
 
 /** Analyse une expression ; lève une erreur en français si elle est incorrecte. */
-export function parse(src, voc, { holes = false } = {}) {
-  const toks = tokenize(src, voc);
+export function parse(src, voc, { holes = false, nouveaux = false, reserves } = {}) {
+  const toks = tokenize(src, voc, { nouveaux, reserves });
   if (!toks.length) return null;
   let i = 0, nHoles = 0;
   const peek = () => toks[i];
@@ -108,6 +137,7 @@ export function parse(src, voc, { holes = false } = {}) {
     if (k.t === "num") { i++; return { t: "num", v: k.v }; }
     if (k.t === "hole") { i++; return { t: "hole", k: nHoles++ }; }
     if (k.t === "sym") { i++; return { t: "sym", ref: k.v.ref, tex: k.v.tex }; }
+    if (k.t === "new") { i++; return { t: "sym", ref: { pid: `p:${k.nom}` }, tex: k.tex, nom: k.nom, nouveau: true }; }
     if (k.t === "cst") { i++; return { t: "cst", c: k.v }; }
     if (k.t === "fn") {
       i++;
@@ -175,6 +205,16 @@ export function previewTex(src, voc) {
 export function fillHole(src, k, nom) {
   let n = -1;
   return src.replace(/[?□]/g, (c) => (++n === k ? nom : c));
+}
+
+/** Les nœuds « symbole » d'une expression analysée (avec nom et tex pour les noms nouveaux). */
+export function symboles(e, out = []) {
+  if (!e) return out;
+  if (e.t === "sym") out.push(e);
+  if (e.a) symboles(e.a, out);
+  if (e.b) symboles(e.b, out);
+  if (e.args) e.args.forEach((a) => symboles(a, out));
+  return out;
 }
 
 /** Les symboles (et dérivées) utilisés par une expression analysée. */

@@ -2,7 +2,7 @@
 
 import { LIB } from "./library.js";
 import { simulate, addNode, addLink, getNode, getLink, linkKind, removeNode, removeLink,
-  equations, systemTex, fmtNum, loopOf, initialModel, VERSION, parseLink, setExpr, linkVocabulary } from "./model.js";
+  equations, systemTex, fmtNum, initialModel, VERSION, parseLink, setExpr, linkVocabulary, usedParams, syncParams } from "./model.js";
 import { NOMS_FONCTIONS } from "./expr.js";
 import { createCanvas } from "./canvas.js";
 import { drawChart } from "./chart.js";
@@ -33,7 +33,6 @@ const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&l
 const TYPES = {
   stock: { nom: "Stock", aide: "S'accumule au fil du temps : une ressource, un capital." },
   var: { nom: "Variable", aide: "Croît d'elle-même ou suit d'autres grandeurs : une consommation, un prix." },
-  param: { nom: "Paramètre", aide: "Une constante : un maximum, un seuil." },
 };
 const KINDS = { boucle: "Boucle", terme: "Flèche vers un stock", facteur: "Flèche vers une variable", modulation: "Brique reliée à une flèche" };
 
@@ -62,7 +61,7 @@ function load() {
   }
   try {
     const m = JSON.parse(localStorage.getItem(KEY));
-    if (m?.v === VERSION && Array.isArray(m.nodes)) return m;
+    if (m?.v === VERSION && Array.isArray(m.nodes)) { syncParams(m); return m; }
   } catch { /* stockage indisponible */ }
   return initialModel();
 }
@@ -147,14 +146,26 @@ function setTool(t) {
   if (CONSIGNES[t]) consigneTimer = setTimeout(() => c.classList.remove("vu"), 2500);
 }
 
+// Paramètres apparus depuis « avant » : la barre des curseurs s'ouvre et on les annonce.
+const autoKeys = () => Object.keys(S.m.params).filter((k) => k.startsWith("p:"));
+function annoncerParams(avant) {
+  const neufs = autoKeys().filter((k) => !avant.includes(k));
+  if (!neufs.length) return false;
+  S.params = true;
+  const p = S.m.params[neufs[0]];
+  toast(neufs.length === 1 ? `Nouveau paramètre ${p.tex.replace(/[\\{}]/g, "")} : ${p.label.toLowerCase()}`
+    : `${neufs.length} nouveaux paramètres, réglables en bas.`);
+  return true;
+}
+
 function onLink(spec) {
-  const before = JSON.stringify(S.m);
+  const before = JSON.stringify(S.m), avant = autoKeys();
   const r = addLink(S.m, spec);
   if (r.err) { toast(r.err); return; }
   S.hist.push(before);
   S.fut = [];
   S.sel = { type: "link", id: spec.toLink ?? r.link.id };
-  if (spec.toLink) toast(`${getNode(S.m, spec.from).nom} : symbole disponible dans le terme.`);
+  if (!annoncerParams(avant) && spec.toLink) toast(`${getNode(S.m, spec.from).nom} : symbole disponible dans le terme.`);
   S.ghost = null;
   refresh();
 }
@@ -278,6 +289,8 @@ function openAddDialog(at = null) {
     if (!/^(\\[a-zA-Z]+|\\mathit\{[A-Za-z0-9]+\}|[A-Za-z])(_(\{[A-Za-z0-9,]+\}|[A-Za-z0-9]))?$/.test(t))
       return fail("Symbole : des lettres et des chiffres, éventuellement un indice : P, Pop, CO2, E_p, η.");
     if (S.m.nodes.some((x) => sameTex(x.tex, t))) return fail("Ce symbole est déjà utilisé.");
+    if (Object.entries(S.m.params).some(([k, p]) => k.startsWith("p:") && sameTex(p.tex, t)))
+      return fail("Ce symbole est déjà un paramètre d'une flèche.");
     const k = libChoice();
     placeNode(k, k ? null : { nom: n, tex: t, kind: form.elements.kind.value }, at);
   });
@@ -311,14 +324,10 @@ function openLibraryDialog(at) {
 
 function chartNode() {
   if (!S.sel || !S.res) return null;
-  if (S.sel.type === "node") {
-    const n = getNode(S.m, S.sel.id);
-    return n && n.kind !== "param" ? n : null;
-  }
+  if (S.sel.type === "node") return getNode(S.m, S.sel.id) ?? null;
   const L = getLink(S.m, S.sel.id);
   if (!L) return null;
-  const n = getNode(S.m, L.toLink ? getLink(S.m, L.toLink)?.to : L.to);
-  return n && n.kind !== "param" ? n : null;
+  return getNode(S.m, L.toLink ? getLink(S.m, L.toLink)?.to : L.to) ?? null;
 }
 
 function slider(pid) {
@@ -349,8 +358,7 @@ function panelHtml() {
   if (S.err) return `<p class="note erreur">${S.err}</p>`;
   if (S.sel.type === "node") {
     const n = getNode(S.m, S.sel.id);
-    let h = headerHtml(`${tex(n.tex)} <span class="nom">${esc(n.nom)}</span>`, TYPES[n.kind].nom);
-    if (n.kind === "param") return h + eqBlock(n.id) + slider(n.params.valeur);
+    const h = headerHtml(`${tex(n.tex)} <span class="nom">${esc(n.nom)}</span>`, TYPES[n.kind]?.nom ?? "");
     return h + graphBlock() + eqBlock(n.id);
   }
   const L = getLink(S.m, S.sel.id);
@@ -381,10 +389,11 @@ function editorHtml(L) {
       <ul class="completion" id="completion" role="listbox" hidden></ul>
     </div>
     <p class="note erreur" id="saisie-note">${esc(err ?? "")}</p>
-    <div class="symboles">${voc.filter((v) => !v.cache).map((v) => `<button type="button" class="puce-sym" data-nom="${esc(v.nom)}">${esc(v.nom)}</button>`).join("")}</div>
+    <div class="symboles">${voc.filter((v) => !v.cache && !v.discret).map((v) => `<button type="button" class="puce-sym" data-nom="${esc(v.nom)}">${esc(v.nom)}</button>`).join("")}</div>
   </section>`;
 }
 
+let annonceTimer = null, avantFrappe = null;
 function bindEditor(panel) {
   const inp = $("#saisie", panel);
   if (!inp) return;
@@ -395,7 +404,16 @@ function bindEditor(panel) {
 
   const appliquer = () => {
     if (!touched) { snapshot(); touched = true; }
+    const avant = autoKeys();
     setExpr(S.m, L, inp.value);
+    const apres = autoKeys();
+    if (apres.length !== avant.length || apres.some((k) => !avant.includes(k))) {
+      clearTimeout(annonceTimer);
+      // annoncé quand la frappe s'arrête (pas pour chaque lettre de « R_max »)
+      annonceTimer = setTimeout(() => { annoncerParams(avantFrappe ?? avant); avantFrappe = null; renderParams(); }, 700);
+      avantFrappe ??= avant;
+      renderParams();
+    }
     const { err } = parseLink(S.m, L);
     inp.classList.toggle("invalide", !!err);
     inp.setAttribute("aria-invalid", !!err);
@@ -491,7 +509,9 @@ function renderParams() {
   box.hidden = !S.params;
   $("#btn-parametres").setAttribute("aria-pressed", S.params);
   if (!S.params) return;
-  const ids = Object.keys(S.m.params);
+  const used = usedParams(S.m);
+  const inits = S.m.nodes.map((n) => n.params.init ?? n.params.base).filter((k) => S.m.params[k]);
+  const ids = [...inits, ...Object.keys(S.m.params).filter((k) => used.has(k))];
   box.innerHTML = `<header class="parametres-tete"><h3>Paramètres</h3>
     <button class="icone-btn" data-act="fermer-params" aria-label="Masquer les paramètres">${icone("croix")}</button></header>
     <div class="parametres-grille">${ids.map(slider).join("") || `<p class="note">Aucun paramètre.</p>`}</div>`;
@@ -523,6 +543,7 @@ function bindSliders(root) {
       grab();
       const pid = inp.dataset.p, p = S.m.params[pid];
       p.value = +inp.value;
+      p.touche = true; // gardé même si un terme cesse de l'utiliser
       // le même paramètre peut être affiché deux fois (détails et panneau du bas)
       $$(`input[data-p="${CSS.escape(pid)}"]`).forEach((o) => {
         if (o !== inp) o.value = p.value;
@@ -531,10 +552,6 @@ function bindSliders(root) {
       });
       recompute();
       drawCurrentChart();
-      if (S.sel?.type === "node" && getNode(S.m, S.sel.id)?.kind === "param") {
-        const eq = $("#inspecteur .equations");
-        if (eq) eq.outerHTML = eqBlock(S.sel.id);
-      }
     });
     inp.addEventListener("change", () => { touched = false; save(); });
   });

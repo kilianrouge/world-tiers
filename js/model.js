@@ -1,19 +1,22 @@
 // La grammaire de World⅓.
 //
-// Trois briques : stock, variable, paramètre (constant). Stocks et variables évoluent
-// selon une équation différentielle : dX/dt = somme des termes apportés par les flèches.
-// Une flèche vers X (ou une boucle sur X) porte un terme, écrit au clavier par l'élève
-// (« r R (1 - R/R_max) », « -C », « C/R dR/dt ») avec les briques reliées à la flèche :
-// sa source, sa cible, et ce qu'on a relié à la flèche elle-même (paramètres, autres grandeurs).
+// Deux briques : stock et variable. Elles évoluent selon une équation différentielle :
+// dX/dt = somme des termes apportés par les flèches. Une flèche vers X (ou une boucle sur X)
+// porte un terme, écrit au clavier (« g C », « -C », « r R (1 - R/R_max) ») avec les briques
+// reliées à la flèche (sa source, sa cible, ce qu'on a relié à la flèche) et des paramètres.
+// Les paramètres ne sont pas des briques : tout nom nouveau dans un terme en crée un, calibré
+// et légendé automatiquement (calibrage.js) ; il disparaît quand plus aucun terme ne l'utilise.
 // Règle : un stock ne devient jamais négatif (termes négatifs × X/(X+h)).
 
-import { LIB } from "./library.js";
+import { LIB, RELATIONS } from "./library.js";
 import { integrate } from "./solver.js";
-import { vocabulary, parse, toTex, toFn, refs, leadingMinus, plainName } from "./expr.js";
+import { calibrate } from "./calibrage.js";
+import { vocabulary, parse, toTex, toFn, refs, symboles, leadingMinus, plainName } from "./expr.js";
 
 export const T_END = 200;
 export const DT_OUT = 0.5;
-export const VERSION = 4;
+export const VERSION = 5;
+const AUTO = "p:"; // préfixe des paramètres nés d'un terme : p:g, p:R_max
 
 // ---------- Construction ----------
 
@@ -37,8 +40,7 @@ export function customTemplate({ nom, tex, kind }) {
   const z = tex.includes("_") ? `{${tex}}_0` : `${tex}_0`; // pas de double indice : {K_1}_0
   const t = { kind, tex, nom, desc: "Brique créée par vous.", pos: null };
   if (kind === "var") t.base = { tex: z, label: `${nom} initial(e)`, value: 1, min: 0, max: 10, step: 0.05 };
-  else if (kind === "stock") t.init = { tex: z, label: `${nom} initial(e)`, value: 100, min: 0, max: 1000, step: 5 };
-  else t.valeur = { tex, label: nom, value: 1, min: 0, max: 10, step: 0.05 };
+  else t.init = { tex: z, label: `${nom} initial(e)`, value: 100, min: 0, max: 1000, step: 5 };
   return t;
 }
 
@@ -56,7 +58,6 @@ export function addNode(m, key, x, y, custom = null) {
     x: x ?? L.pos?.[0] ?? 0, y: y ?? L.pos?.[1] ?? 0, params: {} };
   if (L.kind === "var") n.params.base = mkParam(m, `${id}.base`, L.base);
   if (L.kind === "stock") n.params.init = mkParam(m, `${id}.init`, L.init);
-  if (L.kind === "param") n.params.valeur = mkParam(m, `${id}.valeur`, L.valeur);
   m.nodes.push(n);
   return n;
 }
@@ -73,6 +74,7 @@ export function removeLink(m, id) {
   if (!getLink(m, id)) return;
   for (const M of m.links.filter((M) => M.toLink === id)) removeLink(m, M.id);
   m.links = m.links.filter((x) => x.id !== id);
+  syncParams(m);
 }
 
 /** Supprime un nœud et toutes les flèches qui le touchent. */
@@ -82,6 +84,7 @@ export function removeNode(m, id) {
   for (const L of m.links.filter((L) => L.from === id || L.to === id)) removeLink(m, L.id);
   for (const pid of Object.values(n.params)) delete m.params[pid];
   m.nodes = m.nodes.filter((x) => x.id !== id);
+  syncParams(m);
 }
 
 export function linkKind(m, L) {
@@ -106,17 +109,21 @@ export function checkLink(m, spec) {
   }
   const B = getNode(m, spec.to);
   if (!B) return "Terminez la flèche sur une brique ou sur une flèche.";
-  if (B.kind === "param") return A.id === B.id ? "Un paramètre ne peut pas boucler sur lui-même."
-    : "Un paramètre est constant : aucune flèche ne peut y arriver. Reliez-le plutôt à une flèche.";
   if (m.links.some((L) => !L.toLink && L.from === A.id && L.to === B.id)) return "Cette flèche existe déjà.";
   return null;
 }
 
 const name = (m, id) => plainName(getNode(m, id).tex);
 
-/** Le terme proposé à la création d'une flèche (modifiable ensuite). */
-// Toute flèche propose d'abord sa source ; l'élève écrit le reste (signe, taux, forme).
-const defaultExpr = (m, L) => name(m, L.from);
+/** Le terme proposé à la création d'une flèche (modifiable ensuite) : « paramètre × source ». */
+// Entre briques de la bibliothèque, la relation usuelle (g C, -C…) ; sinon g_X X (boucle) ou a_XY X.
+function defaultExpr(m, L) {
+  const A = getNode(m, L.from), B = getNode(m, L.to);
+  const rel = A.lib && B.lib && RELATIONS[`${A.lib}>${B.lib}`];
+  if (rel) return rel;
+  const court = (n) => plainName(n.tex).replace(/_/g, "");
+  return L.from === L.to ? `g_${court(A)} ${name(m, A.id)}` : `a_${court(A)}${court(B)} ${name(m, A.id)}`;
+}
 
 export function addLink(m, spec) {
   const err = checkLink(m, spec);
@@ -124,21 +131,15 @@ export function addLink(m, spec) {
   const id = `L${m.seq++}`;
   const L = { id, from: spec.from, to: spec.to ?? null, toLink: spec.toLink ?? null, sign: 1, expr: "" };
   m.links.push(L);
-  if (L.toLink) {
-    // paramètre relié à une flèche encore à son terme d'origine (la source seule) : « taux × source »
-    const T = getLink(m, L.toLink);
-    const src = name(m, T.from), e = T.expr.trim();
-    if (getNode(m, L.from).kind === "param" && (!e || e === src || e === `-${src}`)) {
-      setExpr(m, T, `${e.startsWith("-") ? "-" : ""}${name(m, L.from)} ${src}`);
-    }
-  } else setExpr(m, L, spec.expr ?? defaultExpr(m, L));
+  if (!L.toLink) setExpr(m, L, spec.expr ?? defaultExpr(m, L));
   return { link: L };
 }
 
 // ---------- Termes ----------
 
-/** Le vocabulaire d'une flèche : source, cible, briques reliées ; dérivées des grandeurs qui évoluent. */
-// La cible n'est jamais proposée (comprise si on la tape) ; la source et les briques reliées le sont.
+/** Le vocabulaire d'une flèche : source, cible, briques reliées, paramètres ; dérivées. */
+// La cible n'est jamais proposée (comprise si on la tape) ; la source et les briques reliées le sont ;
+// les paramètres du terme sont proposés, les autres seulement par l'autocomplétion (discret).
 export function linkVocabulary(m, L) {
   const ids = [L.from, ...m.links.filter((M) => M.toLink === L.id).map((M) => M.from), L.to];
   const uniq = [...new Set(ids)].map((id) => getNode(m, id)).filter(Boolean);
@@ -147,30 +148,100 @@ export function linkVocabulary(m, L) {
     const p0 = n.params.init ?? n.params.base;
     return [{ id: n.id, tex: n.tex }, ...(p0 && m.params[p0] ? [{ id: n.id, pid: p0, tex: m.params[p0].tex }] : [])];
   });
-  const voc = vocabulary(syms, uniq.filter((n) => n.kind !== "param").map((n) => n.id));
+  const autos = Object.keys(m.params).filter((k) => k.startsWith(AUTO));
+  const voc = vocabulary([...syms, ...autos.map((pid) => ({ pid, tex: m.params[pid].tex }))], uniq.map((n) => n.id));
   const cible = L.to !== L.from ? L.to : null;
   const deCible = (v) => v.ref.id === cible || v.ref.der === cible || (v.ref.pid && v.ref.pid.startsWith(`${cible}.`));
-  for (const v of voc) if (cible && deCible(v)) v.cache = true;
+  const duTerme = new Set(autos.filter((pid) => ecritDans(L.expr, pid)));
+  for (const v of voc) {
+    if (cible && deCible(v)) v.cache = true;
+    if (v.ref.pid?.startsWith(AUTO) && !duTerme.has(v.ref.pid)) v.discret = true;
+  }
   return voc;
 }
 
-/** Analyse le terme d'une flèche : { e } (null si vide) ou { err }. */
+/** Le nom du paramètre figure-t-il, écrit en toutes lettres, dans le texte du terme ? */
+const ecritDans = (expr, pid) =>
+  new RegExp(`(^|[^\\p{L}\\d_])${pid.slice(AUTO.length).replace(/_/g, "_?")}(?![\\p{L}\\d_])`, "u").test(expr ?? "");
+
+/** Les noms réservés aux briques (et à leurs valeurs initiales) : jamais pris pour un paramètre nouveau. */
+function reserves(m) {
+  const out = new Set();
+  for (const n of m.nodes) {
+    const p0 = m.params[n.params.init ?? n.params.base];
+    for (const t of [n.tex, p0?.tex].filter(Boolean)) { const s = plainName(t); out.add(s); out.add(s.replace(/_/g, "")); }
+  }
+  return out;
+}
+
+/** Analyse le terme d'une flèche : { e } (null si vide) ou { err }. Les noms nouveaux y sont des paramètres. */
 export function parseLink(m, L) {
-  try { return { e: parse(L.expr ?? "", linkVocabulary(m, L)) }; } catch (x) { return { err: x.message }; }
+  try { return { e: parse(L.expr ?? "", linkVocabulary(m, L), { nouveaux: true, reserves: reserves(m) }) }; }
+  catch (x) { return { err: x.message }; }
 }
 
 export function setExpr(m, L, text) {
   L.expr = text;
+  syncParams(m, L);
   const { e } = parseLink(m, L);
   L.sign = leadingMinus(e) ? -1 : 1;
+}
+
+// ---------- Paramètres automatiques ----------
+
+const valeurInitiale = (m, n) => m.params[n.params.init ?? n.params.base]?.value ?? 1;
+
+/** Les paramètres automatiques utilisés par au moins un terme. */
+export function usedParams(m) {
+  const used = new Set();
+  for (const L of m.links) {
+    if (L.toLink) continue;
+    for (const r of refs(parseLink(m, L).e)) if (r.pid?.startsWith(AUTO)) used.add(r.pid);
+  }
+  return used;
+}
+
+/**
+ * Crée les paramètres des noms nouveaux (calibrés d'après la flèche où ils apparaissent),
+ * et retire ceux qu'aucun terme n'utilise plus, sauf si l'élève a bougé leur curseur.
+ */
+export function syncParams(m, Lfirst = null) {
+  const briques = {};
+  for (const n of m.nodes) {
+    const b = { nom: n.nom, kind: n.kind, x0: valeurInitiale(m, n) };
+    briques[plainName(n.tex)] = b;
+    briques[plainName(n.tex).replace(/_/g, "")] = b;
+  }
+  const links = m.links.filter((L) => !L.toLink);
+  if (Lfirst) links.sort((a, b) => (b === Lfirst) - (a === Lfirst));
+  for (const L of links) {
+    const { e } = parseLink(m, L);
+    if (!e) continue;
+    for (const s of symboles(e)) {
+      if (!s.nouveau || m.params[s.ref.pid]) continue;
+      const A = getNode(m, L.from), B = getNode(m, L.to);
+      const fn = toFn(e), pid = s.ref.pid;
+      const get = (p) => (r) => r.der ? 0 : r.pid === pid ? p : r.pid ? m.params[r.pid]?.value ?? 1 : valeurInitiale(m, getNode(m, r.id));
+      const c = calibrate({ nom: s.nom, boucle: L.from === L.to, briques, f: (p) => fn(get(p)),
+        A: { nom: A.nom, kind: A.kind, x0: valeurInitiale(m, A) }, B: { nom: B.nom, kind: B.kind, x0: valeurInitiale(m, B) } });
+      m.params[pid] = { tex: s.tex, ...c, auto: true };
+    }
+  }
+  // un terme en cours de frappe (incomplet) garde les paramètres qu'il nomme
+  const used = usedParams(m);
+  const enCours = links.filter((L) => parseLink(m, L).err).map((L) => L.expr);
+  for (const pid of Object.keys(m.params)) {
+    if (!pid.startsWith(AUTO) || used.has(pid) || m.params[pid].touche || enCours.some((x) => ecritDans(x, pid))) continue;
+    delete m.params[pid];
+  }
 }
 
 // ---------- Simulation ----------
 
 export function compile(m) {
   const N = Object.fromEntries(m.nodes.map((n) => [n.id, n]));
-  const pv = (id) => m.params[id].value;
-  const states = m.nodes.filter((n) => n.kind !== "param");
+  const pv = (id) => m.params[id]?.value ?? NaN;
+  const states = m.nodes;
   const idx = {}, y0 = [];
   for (const n of states) { idx[n.id] = y0.length; y0.push(pv(n.kind === "stock" ? n.params.init : n.params.base)); }
 
@@ -181,7 +252,7 @@ export function compile(m) {
     for (const L of m.links) {
       if (L.toLink || L.to !== n.id) continue;
       const { e, err } = parseLink(m, L);
-      if (err) { bad.push(L.id); continue; }
+      if (err || refs(e).some((r) => r.pid && !m.params[r.pid])) { bad.push(L.id); continue; }
       if (!e) continue;
       terms[n.id].push(toFn(e));
       for (const r of refs(e)) if (r.der) deps[n.id].add(r.der);
@@ -200,10 +271,8 @@ export function compile(m) {
   };
   states.forEach((n) => visit(n.id));
 
-  const val = {};
-  for (const n of m.nodes) if (n.kind === "param") val[n.id] = pv(n.params.valeur);
   function evalAll(y) {
-    const v = { ...val };
+    const v = {};
     for (const n of states) v[n.id] = y[idx[n.id]];
     return v;
   }
@@ -267,7 +336,6 @@ export function termTex(m, L) {
 export function equations(m, id) {
   const n = getNode(m, id);
   if (!n) return [];
-  if (n.kind === "param") return [`${m.params[n.params.valeur].tex} = ${texVal(m.params[n.params.valeur])}`];
   const links = m.links.filter((L) => !L.toLink && L.to === id);
   links.sort((a, b) => (b.from === id) - (a.from === id)); // la boucle d'abord
   const parts = links.map((L) => termTex(m, L)).filter(Boolean);
@@ -280,6 +348,7 @@ export function systemTex(m) {
   const lines = [];
   for (const k of ["stock", "var"])
     for (const n of m.nodes.filter((n) => n.kind === k)) lines.push(...equations(m, n.id));
-  const params = Object.values(m.params).map((p) => `${p.tex} = ${texVal(p)}`);
+  const used = usedParams(m);
+  const params = Object.entries(m.params).filter(([k]) => !k.startsWith(AUTO) || used.has(k)).map(([, p]) => `${p.tex} = ${texVal(p)}`);
   return { lines, params };
 }
