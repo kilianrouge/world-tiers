@@ -7,7 +7,7 @@ export const LIB = {
     kind: "var", tex: "C", nom: "Consommation", sujet: "la consommation",
     desc: "Ce que la société consomme chaque année.",
     pos: [210, 40],
-    base: { tex: "\\bar{C}", label: "Consommation de base (à t = 0)", value: 1, min: 0.1, max: 5, step: 0.05 },
+    base: { tex: "C_0", label: "Consommation initiale", value: 1, min: 0.1, max: 5, step: 0.05 },
     boucle: { tex: "g", label: "Croissance de la consommation", value: 0.03, min: 0, max: 0.08, step: 0.001, pct: true },
   },
   R: {

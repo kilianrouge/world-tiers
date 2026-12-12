@@ -207,9 +207,13 @@ export function createCanvas(svg, cb) {
       if (kind === "modulation") {
         el("circle", { cx: g.target[0], cy: g.target[1], r: 4.5, class: "mod-dot" }, grp);
       } else {
-        const [bx, by] = g.pts[Math.round((g.pts.length - 1) * (kind === "boucle" ? 0.5 : 0.55))];
-        el("circle", { cx: bx, cy: by, r: 9.5, class: "badge" }, grp);
-        const t = el("text", { x: bx, y: by + 4.6, "text-anchor": "middle", class: "badge-t" }, grp);
+        // signe à côté du trait (à l'extérieur de la courbe), pas dessus
+        const n = g.pts.length - 1, i = Math.round(n * (kind === "boucle" ? 0.22 : 0.55));
+        const [x0, y0] = g.pts[i - 1], [x1, y1] = g.pts[i + 1];
+        const d = Math.hypot(x1 - x0, y1 - y0) || 1;
+        const off = kind === "boucle" ? -13 : 13;
+        const bx = g.pts[i][0] + (-(y1 - y0) / d) * off, by = g.pts[i][1] + ((x1 - x0) / d) * off;
+        const t = el("text", { x: bx, y: by + 5.5, "text-anchor": "middle", class: "badge-t" }, grp);
         t.textContent = L.sign < 0 ? "−" : "+";
       }
     }

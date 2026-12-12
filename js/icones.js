@@ -1,7 +1,7 @@
 // Icônes au trait (24 × 24), dessinées pour World⅓.
 
 const P = {
-  fleche: '<path d="M5.5 3.5 L18.5 12 L12.6 13.3 L15.6 19.6 L13.1 20.7 L10.1 14.4 L5.5 18.3 Z"/>',
+  fleche: '<path d="M5.2 4.4 L19 10.5 Q19.6 10.8 19 11.1 L12.9 12.9 L11.1 19 Q10.8 19.6 10.5 19 Z"/>',
   crayon: '<path d="M4 20l1.2-4.6L15.6 5a2 2 0 0 1 2.8 0l.6.6a2 2 0 0 1 0 2.8L8.6 18.8z"/><path d="M13.8 6.8l3.4 3.4"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   moins: '<path d="M5 12h14"/>',
@@ -11,6 +11,7 @@ const P = {
   corbeille: '<path d="M4 7h16M9.5 7V4.8h5V7M6.5 7l.9 12.2a1 1 0 0 0 1 .8h7.2a1 1 0 0 0 1-.8L17.5 7"/>',
   sigma: '<path d="M17 5H7l5.5 7L7 19h10"/>',
   lien: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1.2 1.2"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1.2-1.2"/>',
+  curseurs: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
   croix: '<path d="M6 6l12 12M18 6L6 18"/>',
   copier: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',
   telecharger: '<path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/>',

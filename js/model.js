@@ -64,7 +64,7 @@ function mkParam(m, id, tpl) {
 export function customTemplate({ nom, tex, kind }) {
   const t = { kind, tex, nom, sujet: nom.toLowerCase(), desc: "Brique créée par vous.", pos: null };
   if (kind === "var") {
-    t.base = { tex: `\\bar{${tex}}`, label: `${nom} de base (à t = 0)`, value: 1, min: 0, max: 10, step: 0.05 };
+    t.base = { tex: `${tex}_0`, label: `${nom} initial(e)`, value: 1, min: 0, max: 10, step: 0.05 };
     t.boucle = { tex: `g_{${tex}}`, label: `Croissance de ${nom.toLowerCase()}`, value: 0.02, min: -0.1, max: 0.1, step: 0.001, pct: true };
   } else if (kind === "stock") {
     t.init = { tex: `${tex}_0`, label: `${nom} initial(e)`, value: 100, min: 0, max: 1000, step: 5 };
@@ -383,8 +383,10 @@ export function equations(m, id) {
     return [`\\frac{d${n.tex}}{dt} = ${rhs}`];
   }
 
-  // variable
-  const B = H.baseTex(n);
+  // variable : sans boucle, la base est le paramètre X_0 ; avec boucle, elle évolue
+  // (on la note \bar{X}, partant de X_0).
+  const loop = loopOf(m, id);
+  const B = loop ? `\\bar{${n.tex}}` : H.baseTex(n);
   const parts = [B], den = [];
   for (const L of m.links) {
     if (L.toLink || L.to !== id || L.from === id) continue;
@@ -392,11 +394,15 @@ export function equations(m, id) {
     parts.push(...f.parts);
     den.push(...f.den);
   }
+  if (loop && parts.length === 1 && !den.length) {
+    // C n'a que sa boucle : dC/dt = g C suffit.
+    const { num, den: d2 } = H.modsTex(loop, n.tex);
+    return [`\\frac{d${n.tex}}{dt} = ${H.product([H.ptex(loop.params.taux), n.tex, ...num], d2)}`];
+  }
   const lines = [`${n.tex} = ${H.product(parts, den)}`];
-  const loop = loopOf(m, id);
   if (loop) {
     const { num, den: d2 } = H.modsTex(loop, B);
-    lines.push(`\\frac{d${B}}{dt} = ${H.product([H.ptex(loop.params.taux), B, ...num], d2)}`);
+    lines.push(`\\frac{d${B}}{dt} = ${H.product([H.ptex(loop.params.taux), B, ...num], d2)},\\quad ${B}(0) = ${H.baseTex(n)}`);
   }
   return lines;
 }

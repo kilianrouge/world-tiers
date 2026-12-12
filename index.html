@@ -6,31 +6,34 @@
   <title>World⅓</title>
   <meta name="description" content="Construire un modèle ressource-consommation, le simuler et lire ses équations.">
   <meta name="theme-color" content="#ffffff">
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2306646E'/%3E%3Ctext x='16' y='22' font-family='sans-serif' font-weight='700' font-size='15' fill='white' text-anchor='middle'%3E%E2%85%93%3C/text%3E%3C/svg%3E">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%2306646E'/%3E%3Ctext x='16' y='22' font-family='sans-serif' font-weight='600' font-size='15' fill='white' text-anchor='middle'%3E%E2%85%93%3C/text%3E%3C/svg%3E">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource-variable/instrument-sans@5/index.min.css">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/fira-sans@5/400.min.css">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/fira-sans@5/500.min.css">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/fira-sans@5/600.min.css">
   <link rel="stylesheet" href="css/style.css">
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
   <script type="module" src="js/main.js"></script>
 </head>
 <body>
   <header class="entete">
-    <div class="marque">
-      <span class="logo" aria-hidden="true">⅓</span>
-      <h1>World<span>⅓</span></h1>
+    <h1 class="marque">World<span>⅓</span></h1>
+    <div class="mode" role="radiogroup" aria-label="Mode" id="mode">
+      <button role="radio" data-mode="guide" aria-checked="true">Guidé</button>
+      <button role="radio" data-mode="libre" aria-checked="false">Libre</button>
     </div>
     <nav class="entete-actions" aria-label="Actions">
-      <button class="btn fantome" id="btn-effacer" title="Repartir de la consommation seule"><i data-icone="corbeille"></i><span>Recommencer</span></button>
-      <button class="btn fantome" id="btn-exporter"><i data-icone="sigma"></i><span>Équations</span></button>
-      <button class="btn plein" id="btn-partager"><i data-icone="lien"></i><span>Partager</span></button>
+      <button class="btn" id="btn-effacer" title="Repartir de la consommation seule"><i data-icone="corbeille"></i><span>Recommencer</span></button>
+      <button class="btn" id="btn-exporter" title="Voir et exporter les équations"><i data-icone="sigma"></i><span>Équations</span></button>
+      <button class="btn" id="btn-partager" title="Copier un lien vers ce modèle"><i data-icone="lien"></i><span>Partager</span></button>
     </nav>
   </header>
 
-  <main class="app">
+  <main class="app" id="app">
     <section class="scene" aria-label="Schéma du modèle">
       <svg id="canvas" data-outil="select" preserveAspectRatio="xMidYMid meet"></svg>
 
-      <div class="outils-barre" role="toolbar" aria-label="Outils">
+      <div class="barre outils-barre" role="toolbar" aria-label="Outils">
         <button class="outil" data-outil="select" title="Sélectionner et déplacer (V)" aria-pressed="true"><i data-icone="fleche"></i></button>
         <button class="outil" data-outil="link" title="Tracer un lien (L)" aria-pressed="false"><i data-icone="crayon"></i></button>
         <button class="outil" id="btn-ajouter" title="Ajouter une brique (A)"><i data-icone="plus"></i></button>
@@ -40,19 +43,19 @@
       </div>
       <p class="consigne-outil" id="consigne-outil" aria-live="polite"></p>
 
-      <div class="vue-barre" aria-label="Vue">
-        <button class="outil petit" id="btn-zoom-moins" title="Dézoomer"><i data-icone="moins"></i></button>
-        <button class="outil petit" id="btn-centrer" title="Recentrer"><i data-icone="cadrer"></i></button>
-        <button class="outil petit" id="btn-zoom-plus" title="Zoomer"><i data-icone="plus"></i></button>
+      <div class="barre vue-barre" aria-label="Vue">
+        <button class="outil" id="btn-parametres" title="Afficher les paramètres (P)" aria-pressed="false"><i data-icone="curseurs"></i></button>
+        <span class="sep" aria-hidden="true"></span>
+        <button class="outil" id="btn-zoom-moins" title="Dézoomer"><i data-icone="moins"></i></button>
+        <button class="outil" id="btn-centrer" title="Recentrer"><i data-icone="cadrer"></i></button>
+        <button class="outil" id="btn-zoom-plus" title="Zoomer"><i data-icone="plus"></i></button>
       </div>
 
+      <aside class="inspecteur" id="inspecteur" aria-label="Détails" hidden></aside>
       <p id="toast" class="toast" role="status" aria-live="polite"></p>
     </section>
 
-    <aside class="inspecteur" id="inspecteur" aria-label="Détails">
-      <button class="poignee" id="poignee" aria-label="Déplier ou replier le panneau"></button>
-      <div class="inspecteur-corps" id="panneau"></div>
-    </aside>
+    <section class="parametres" id="parametres" aria-label="Paramètres" hidden></section>
   </main>
 
   <div id="feuille" class="feuille" hidden></div>

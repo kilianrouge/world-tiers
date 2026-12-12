@@ -7,8 +7,12 @@ Trois outils, dans la barre au-dessus du schéma :
 
 - **flèche** (V) : sélectionner, déplacer une brique, déplacer la vue ;
 - **crayon** (L) : tirer un lien d'une brique à une autre (revenir sur la brique : boucle ; lâcher sur une flèche : modulation) ;
-- **+** (A) : ajouter une brique ; le dialogue propose la brique suivante de la bibliothèque,
-  ou en crée une libre (nom, symbole, type : stock, variable ou paramètre).
+- **+** (A) : ajouter une brique. En mode **guidé**, on choisit dans la bibliothèque (la brique suivante est proposée) ;
+  en mode **libre**, on peut aussi créer sa brique (nom, symbole, type : stock, variable ou paramètre).
+
+En bas à gauche, l'icône des curseurs (P) affiche ou masque tous les paramètres.
+
+L'enseignant peut imposer le mode dans le lien : `?mode=guide` ou `?mode=libre`.
 Application statique (HTML, CSS, JavaScript sans compilation), pensée pour les master classes :
 interface en français, utilisable sur téléphone comme sur ordinateur.
 
@@ -48,4 +52,4 @@ npm test
 Pousser ce dossier dans le dépôt `world-tiers`, puis activer Pages (branche `main`, dossier racine) :
 l'app sera servie à `https://kilianrouge.github.io/world-tiers/`.
 
-KaTeX et les polices (IBM Plex Sans, Source Serif 4) sont chargés depuis jsDelivr.
+KaTeX et la police Fira Sans sont chargés depuis jsDelivr.

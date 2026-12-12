@@ -80,12 +80,7 @@ export function drawChart(host, { t, y, ghost, log = false, unit = "" }) {
     const last = tt === 200;
     s += `<text class="tick" x="${last ? W - m.r : sx(tt)}" y="${H - 6}" text-anchor="${last ? "end" : "middle"}">${tt}${last ? " ans" : ""}</text>`;
   }
-  s += `<defs><linearGradient id="aire-grad" x1="0" x2="0" y1="0" y2="1"><stop offset="0" class="aire-haut"/><stop offset="1" class="aire-bas"/></linearGradient></defs>`;
   const d = path(y);
-  if (!log && d && !d.slice(1).includes("M")) {
-    const base = sy(Math.max(lo, 0)).toFixed(1);
-    s += `<path class="aire" d="${d}L${sx(t[t.length - 1]).toFixed(1)},${base}L${sx(t[0]).toFixed(1)},${base}Z"/>`;
-  }
   if (ghost) s += `<path class="ghost" d="${path(ghost)}"/>`;
   s += `<path class="serie" d="${d}"/>`;
   s += `<line class="cross" y1="${m.t}" y2="${m.t + ih}" x1="-10" x2="-10"/><circle class="dot" r="4" cx="-10" cy="-10"/>`;

@@ -53,11 +53,19 @@ test("l'ordre de construction ne change rien", () => {
   check(m, REF.s5, "ordre inversé");
 });
 
+test("équations : sans boucle, C_0 ; boucle seule, dC/dt = gC", () => {
+  assert.deepEqual(equations(scenario(0), "C"), ["C = C_0"]);
+  assert.deepEqual(equations(scenario(2), "C"), ["C = C_0\\,\\frac{R}{R_0}"]);
+  const m = initialModel();
+  addLink(m, { from: "C", to: "C" });
+  assert.deepEqual(equations(m, "C"), ["\\frac{dC}{dt} = g\\,C"]);
+});
+
 test("équations", () => {
   const m = scenario(6);
   assert.deepEqual(equations(m, "C"), [
     "C = \\bar{C}\\,\\frac{R}{R_0}",
-    "\\frac{d\\bar{C}}{dt} = g\\,\\bar{C}\\,\\left(1-\\frac{\\bar{C}}{C_{max}}\\right)",
+    "\\frac{d\\bar{C}}{dt} = g\\,\\bar{C}\\,\\left(1-\\frac{\\bar{C}}{C_{max}}\\right),\\quad \\bar{C}(0) = C_0",
   ]);
   assert.deepEqual(equations(m, "R"), ["\\frac{dR}{dt} = r\\,R\\,\\left(1-\\frac{R}{R_{max}}\\right) - C"]);
 });

@@ -2,17 +2,27 @@
 
 import { LIB } from "./library.js";
 import { simulate, addNode, addLink, getNode, getLink, linkKind, setForm, removeNode, removeLink,
-  equations, systemTex, FORMES, fmtNum, loopOf, initialModel, sujetOf } from "./model.js";
+  equations, systemTex, FORMES, fmtNum, loopOf, initialModel } from "./model.js";
 import { createCanvas } from "./canvas.js";
-import { drawChart, headline } from "./chart.js";
+import { drawChart } from "./chart.js";
 import { shareUrl, readHash, latexDocument, download } from "./share.js";
 import { icone, poserIcones } from "./icones.js";
 
 const KEY = "world-tiers:modele:v2";
+const KEY_MODE = "world-tiers:mode";
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
-const S = { m: null, sel: null, log: false, res: null, ghost: null, err: null, hist: [], fut: [], tool: "select", deplie: false };
 const mobile = () => matchMedia("(max-width: 860px)").matches;
+
+// Le mode peut être imposé par l'enseignant dans le lien : ?mode=guide ou ?mode=libre.
+const modeImpose = ["guide", "libre"].includes(new URLSearchParams(location.search).get("mode"))
+  ? new URLSearchParams(location.search).get("mode") : null;
+
+const S = {
+  m: null, sel: null, res: null, ghost: null, err: null, hist: [], fut: [],
+  tool: "select", params: false,
+  mode: modeImpose ?? (localStorage.getItem(KEY_MODE) === "libre" ? "libre" : "guide"),
+};
 
 const tex = (s, display = false) =>
   window.katex ? window.katex.renderToString(s, { throwOnError: false, displayMode: display }) : `<code>${s}</code>`;
@@ -40,7 +50,7 @@ function load() {
   try {
     const h = readHash();
     if (h) {
-      history.replaceState(null, "", location.pathname);
+      history.replaceState(null, "", location.pathname + location.search);
       setTimeout(() => toast("Modèle partagé chargé."), 300);
       return h;
     }
@@ -71,6 +81,7 @@ function refresh() {
   recompute();
   cv.render(S.m, S.sel, kindsOf(S.m));
   renderPanel();
+  renderParams();
   $("#btn-annuler").disabled = !S.hist.length;
   $("#btn-retablir").disabled = !S.fut.length;
   save();
@@ -79,7 +90,6 @@ function refresh() {
 function select(sel) {
   S.sel = sel;
   S.ghost = null;
-  if (sel) S.deplie = true;
   cv.render(S.m, S.sel, kindsOf(S.m));
   renderPanel();
 }
@@ -99,6 +109,20 @@ function redo() {
   S.m = JSON.parse(next);
   S.ghost = null;
   refresh();
+}
+
+// ---------- mode guidé / libre ----------
+
+function setMode(mode) {
+  if (modeImpose) mode = modeImpose;
+  S.mode = mode;
+  if (!modeImpose) localStorage.setItem(KEY_MODE, mode);
+  $$("#mode [data-mode]").forEach((b) => {
+    b.setAttribute("aria-checked", b.dataset.mode === mode);
+    b.disabled = !!modeImpose;
+  });
+  $("#mode").title = modeImpose ? "Mode fixé par l'enseignant"
+    : mode === "guide" ? "Guidé : on ajoute les briques de la bibliothèque" : "Libre : on crée aussi ses propres briques";
 }
 
 // ---------- outils ----------
@@ -126,7 +150,6 @@ function onLink(spec) {
   const n = getNode(S.m, to);
   S.sel = n && n.kind !== "param" ? { type: "node", id: n.id } : { type: "link", id: r.link.id };
   S.ghost = null;
-  S.deplie = true;
   refresh();
 }
 
@@ -139,12 +162,10 @@ function deleteSelection() {
 }
 
 function insets() {
-  if (mobile()) {
-    const h = $("#inspecteur").getBoundingClientRect().height;
-    return { top: 64, right: 12, bottom: h + 12, left: 12 };
-  }
-  const w = $("#inspecteur").getBoundingClientRect().width;
-  return { top: 76, right: w + 40, bottom: 60, left: 24 };
+  const insp = $("#inspecteur");
+  const open = !insp.hidden;
+  if (mobile()) return { top: 60, right: 12, bottom: (open ? insp.getBoundingClientRect().height : 0) + 60, left: 12 };
+  return { top: 70, right: (open ? insp.getBoundingClientRect().width + 28 : 0) + 20, bottom: 64, left: 20 };
 }
 
 const cv = createCanvas($("#canvas"), {
@@ -166,12 +187,25 @@ function libMatch(nom, t) {
 }
 const suggestions = () => Object.keys(LIB).filter((k) => !getNode(S.m, k));
 
+function placeNode(k, custom, at) {
+  snapshot();
+  const [x, y] = cv.freeSpot(at ?? (k && LIB[k].pos));
+  const node = k ? addNode(S.m, k, x, y) : addNode(S.m, null, x, y, custom);
+  closeSheet();
+  S.sel = { type: "node", id: node.id };
+  refresh();
+  toast(`${node.nom} ajoutée. Prenez le crayon pour la relier.`);
+}
+
+const dialogHead = (titre) => `<header class="dialogue-tete"><h2>${titre}</h2>
+  <button type="button" class="icone-btn" data-close aria-label="Fermer">${icone("croix")}</button></header>`;
+
 function openAddDialog(at = null) {
+  if (S.mode === "guide") return openLibraryDialog(at);
   const sug = suggestions();
   const first = sug[0] ? LIB[sug[0]] : null;
   const f = openSheet(`<form class="dialogue" id="form-ajout" autocomplete="off" novalidate>
-    <header class="dialogue-tete"><h2>Nouvelle brique</h2>
-      <button type="button" class="icone-btn" data-close aria-label="Fermer">${icone("croix")}</button></header>
+    ${dialogHead("Nouvelle brique")}
     ${sug.length ? `<div class="suggestions"><span class="etiquette">Bibliothèque</span>${sug.map((k) =>
       `<button type="button" class="puce" data-sug="${k}">${tex(LIB[k].tex)}<span>${LIB[k].nom}</span></button>`).join("")}</div>` : ""}
     <div class="champs">
@@ -186,8 +220,8 @@ function openAddDialog(at = null) {
     </fieldset>
     <p class="note" id="note-ajout"></p>
     <footer class="dialogue-pied">
-      <button type="button" class="btn fantome" data-close>Annuler</button>
-      <button type="submit" class="btn plein">Ajouter la brique</button>
+      <button type="button" class="btn" data-close>Annuler</button>
+      <button type="submit" class="btn principal">Ajouter</button>
     </footer></form>`);
   const form = $("#form-ajout", f);
   const nom = form.elements.nom, sym = form.elements.tex;
@@ -199,8 +233,9 @@ function openAddDialog(at = null) {
       if (k) r.checked = r.value === LIB[k].kind;
       r.disabled = !!k && r.value !== LIB[k].kind;
     });
-    $("#note-ajout").textContent = k ? `Brique de la bibliothèque : ${LIB[k].desc.toLowerCase().replace(/\.$/, "")}. Valeurs calibrées.` : "";
-    $("#note-ajout").classList.remove("erreur");
+    const note = $("#note-ajout");
+    note.textContent = k ? `De la bibliothèque : ${LIB[k].desc.toLowerCase().replace(/\.$/, "")}.` : "";
+    note.classList.remove("erreur");
   };
   $$("[data-sug]", form).forEach((b) => b.addEventListener("click", () => {
     nom.value = LIB[b.dataset.sug].nom;
@@ -223,20 +258,35 @@ function openAddDialog(at = null) {
       return fail("Symbole : une lettre (ou \\alpha…), suivie si besoin d'un indice, ex. P ou E_{p}.");
     if (S.m.nodes.some((x) => sameTex(x.tex, t))) return fail("Ce symbole est déjà utilisé.");
     const k = libMatch(n, t);
-    snapshot();
-    const pref = at ?? (k && LIB[k].pos);
-    const [x, y] = cv.freeSpot(pref);
-    const node = k ? addNode(S.m, k, x, y)
-      : addNode(S.m, null, x, y, { nom: n, tex: t, kind: form.elements.kind.value });
-    closeSheet();
-    S.sel = { type: "node", id: node.id };
-    S.deplie = true;
-    refresh();
-    toast(`${node.nom} ajoutée. Prenez le crayon pour la relier.`);
+    placeNode(k, k ? null : { nom: n, tex: t, kind: form.elements.kind.value }, at);
   });
 }
 
-// ---------- panneau ----------
+// Mode guidé : on choisit dans la bibliothèque, la brique suivante est proposée.
+function openLibraryDialog(at) {
+  const sug = suggestions();
+  const f = openSheet(`<form class="dialogue" id="form-ajout">
+    ${dialogHead("Ajouter une brique")}
+    ${sug.length ? `<div class="liste-lib" role="radiogroup">${sug.map((k, i) => `<label class="lib-ligne">
+        <input type="radio" name="k" value="${k}" ${i === 0 ? "checked" : ""}>
+        <span class="lib-sym ${LIB[k].kind}">${tex(LIB[k].tex)}</span>
+        <span class="lib-texte"><b>${LIB[k].nom}</b><span>${LIB[k].desc}</span></span>
+        <span class="lib-type">${TYPES[LIB[k].kind].nom}</span></label>`).join("")}</div>`
+      : `<p class="note">Toute la bibliothèque est déjà sur le schéma.${modeImpose ? "" : " En mode libre, vous pouvez créer vos propres briques."}</p>`}
+    <footer class="dialogue-pied">
+      <button type="button" class="btn" data-close>Annuler</button>
+      ${sug.length ? `<button type="submit" class="btn principal">Ajouter</button>` : ""}
+    </footer></form>`);
+  const form = $("#form-ajout", f);
+  setTimeout(() => $("input:checked", form)?.focus(), 30);
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const k = form.elements.k?.value;
+    if (k) placeNode(k, null, at);
+  });
+}
+
+// ---------- panneau de détails ----------
 
 function chartNode() {
   if (!S.sel || !S.res) return null;
@@ -261,90 +311,35 @@ function slider(pid) {
   </div>`;
 }
 
-function paramsOfNode(n) {
-  const ids = [n.params.base, n.params.init, n.params.valeur].filter(Boolean);
-  const loop = loopOf(S.m, n.id);
-  if (loop) ids.push(loop.params.taux);
-  for (const L of S.m.links) {
-    if (loop && L.toLink === loop.id) ids.push(getNode(S.m, L.from).params.valeur);
-    if (!L.toLink && L.to === n.id && L.from !== n.id) {
-      ids.push(...Object.values(L.params));
-      for (const M of S.m.links) if (M.toLink === L.id) ids.push(getNode(S.m, M.from).params.valeur);
-    }
-  }
-  return [...new Set(ids.filter(Boolean))];
-}
-function paramsOfLink(L) {
-  const ids = Object.values(L.params);
-  for (const M of S.m.links) if (M.toLink === L.id) ids.push(getNode(S.m, M.from).params.valeur);
-  if (L.toLink) ids.push(getNode(S.m, L.from).params.valeur);
-  return [...new Set(ids.filter(Boolean))];
-}
-
-const eqCard = (id) => `<section class="carte eq-carte">${equations(S.m, id).map((e) => `<div class="eq">${tex(e, true)}</div>`).join("")}</section>`;
+const eqBlock = (id) => `<div class="equations">${equations(S.m, id).map((e) => `<div class="eq">${tex(e, true)}</div>`).join("")}</div>`;
 const section = (titre, html) => (html ? `<section class="bloc"><h3>${titre}</h3>${html}</section>` : "");
+const graphBlock = () => `<div class="graphe" id="graphe"></div>
+  <p class="legende-fantome"${S.ghost ? "" : " hidden"}><i class="tiret"></i>avant le changement</p>`;
 
-function graphCard() {
-  return `<section class="carte graphe-carte">
-    <p class="titre-graphe" id="titre-graphe"></p>
-    <div class="graphe" id="graphe"></div>
-    <footer class="graphe-pied">
-      <span class="legende-fantome"${S.ghost ? "" : " hidden"}><i class="tiret"></i>avant le changement</span>
-      <label class="interrupteur"><input type="checkbox" data-act="log" ${S.log ? "checked" : ""}><span class="piste"></span>Échelle log</label>
-    </footer>
-  </section>`;
-}
-
-function headerHtml({ ico, titre, sous, suppr }) {
+function headerHtml(titre, sous) {
   return `<header class="tete">
-    ${ico}
     <div class="tete-texte"><h2>${titre}</h2><p>${sous}</p></div>
-    ${suppr ? `<button class="icone-btn danger" data-act="supprimer" title="${suppr}" aria-label="${suppr}">${icone("corbeille")}</button>` : ""}
+    <button class="icone-btn danger" data-act="supprimer" title="Supprimer" aria-label="Supprimer">${icone("corbeille")}</button>
+    <button class="icone-btn" data-act="fermer" title="Fermer (Échap)" aria-label="Fermer">${icone("croix")}</button>
   </header>`;
 }
 
 function panelHtml() {
   if (S.err) return `<p class="note erreur">${S.err}</p>`;
-  if (!S.sel) {
-    const nb = S.m.nodes.length, nl = S.m.links.length;
-    const all = Object.keys(S.m.params);
-    return `<header class="tete"><div class="tete-texte"><h2>Votre modèle</h2>
-      <p>${nb} brique${nb > 1 ? "s" : ""} · ${nl} lien${nl > 1 ? "s" : ""}</p></div></header>
-      <ul class="astuces">
-        <li>${icone("fleche")}<span><b>Sélection</b> : touchez une brique pour voir sa courbe, glissez-la pour la déplacer.</span></li>
-        <li>${icone("crayon")}<span><b>Crayon</b> : tirez un lien d'une brique à une autre ; revenez sur la brique pour une boucle ; lâchez sur une flèche pour la moduler.</span></li>
-        <li>${icone("plus")}<span><b>Ajouter</b> une brique, ou double-touchez le fond du schéma.</span></li>
-      </ul>
-      ${section("Paramètres", all.map(slider).join(""))}`;
-  }
   if (S.sel.type === "node") {
     const n = getNode(S.m, S.sel.id);
-    let h = headerHtml({
-      ico: `<span class="pastille ${n.kind}">${tex(n.tex)}</span>`,
-      titre: esc(n.nom), sous: TYPES[n.kind].nom, suppr: "Supprimer la brique",
-    });
-    if (n.kind !== "param") h += graphCard();
-    h += eqCard(n.id);
-    h += section("Paramètres", paramsOfNode(n).map(slider).join(""));
-    return h;
+    let h = headerHtml(`${tex(n.tex)} <span class="nom">${esc(n.nom)}</span>`, TYPES[n.kind].nom);
+    if (n.kind === "param") return h + eqBlock(n.id) + slider(n.params.valeur);
+    return h + graphBlock() + eqBlock(n.id);
   }
   const L = getLink(S.m, S.sel.id);
   const kind = linkKind(S.m, L);
   const A = getNode(S.m, L.from);
   const B = getNode(S.m, L.toLink ? getLink(S.m, L.toLink).to : L.to);
   const titre = kind === "boucle" ? `Boucle sur ${tex(A.tex)}`
-    : kind === "modulation" ? `${tex(A.tex)} module la flèche vers ${tex(B.tex)}`
+    : kind === "modulation" ? `${tex(A.tex)} sur la flèche vers ${tex(B.tex)}`
     : `${tex(A.tex)} → ${tex(B.tex)}`;
-  const desc = {
-    boucle: A.kind === "stock" ? "le stock croît en proportion de lui-même" : `la base de ${tex(A.tex)} croît d'un pourcentage fixe par an`,
-    terme: `un terme du bilan de ${tex(B.tex)}`,
-    facteur: `${tex(B.tex)} est multipliée par une fonction de ${tex(A.tex)}`,
-    modulation: `${tex(A.tex)} change la forme de la flèche`,
-  }[kind];
-  let h = headerHtml({
-    ico: `<span class="pastille lien ${L.sign < 0 ? "neg" : ""}">${icone("crayon")}</span>`,
-    titre, sous: `${KINDS[kind]} : ${desc}`, suppr: "Supprimer le lien",
-  });
+  let h = headerHtml(titre, KINDS[kind]);
   const family = kind === "facteur" ? FORMES.facteur : kind === "modulation" ? FORMES.modulation : null;
   if (family) {
     h += section("Forme", `<div class="choix" role="radiogroup">${Object.entries(family).map(([k, F]) =>
@@ -352,11 +347,11 @@ function panelHtml() {
   }
   if (kind === "terme") {
     h += section("Signe", `<div class="segments" role="radiogroup">
-      <button role="radio" aria-checked="${L.sign > 0}" data-signe="1"><b>+</b> entre dans le stock</button>
-      <button role="radio" aria-checked="${L.sign < 0}" data-signe="-1"><b>−</b> sort du stock</button></div>`);
+      <button role="radio" aria-checked="${L.sign > 0}" data-signe="1">+ entre dans le stock</button>
+      <button role="radio" aria-checked="${L.sign < 0}" data-signe="-1">− sort du stock</button></div>`);
   }
-  h += section("Paramètres", paramsOfLink(L).map(slider).join(""));
-  if (B && B.kind !== "param") h += section(`Effet sur ${esc(B.nom.toLowerCase())}`, graphCard() + eqCard(B.id));
+  h += Object.values(L.params).map(slider).join("");
+  if (B && B.kind !== "param") h += section(`Effet sur ${tex(B.tex)}`, graphBlock() + eqBlock(B.id));
   return h;
 }
 
@@ -364,32 +359,50 @@ function drawCurrentChart() {
   const host = $("#graphe");
   const n = chartNode();
   if (!host || !n || !S.res) return;
-  const y = S.res.series[n.id];
-  drawChart(host, { t: S.res.t, y, ghost: S.ghost, log: S.log });
-  $("#titre-graphe").textContent = headline(sujetOf(n), S.res.t, y);
+  drawChart(host, { t: S.res.t, y: S.res.series[n.id], ghost: S.ghost, log: false });
   const lg = $(".legende-fantome");
   if (lg) lg.hidden = !S.ghost;
 }
 
 let ajustTimer = null;
-function setReplie(v) {
-  const el = $("#inspecteur");
-  if (el.classList.contains("replie") === v) return;
-  el.classList.toggle("replie", v);
-  clearTimeout(ajustTimer);
-  ajustTimer = setTimeout(() => cv.ajuster(), 280); // après l'animation du panneau
-}
-
 function renderPanel() {
-  const panel = $("#panneau");
-  panel.innerHTML = panelHtml();
-  setReplie(mobile() && !S.deplie);
-  bindPanel(panel);
-  drawCurrentChart();
+  const insp = $("#inspecteur");
+  const wasOpen = !insp.hidden;
+  insp.hidden = !S.sel;
+  if (S.sel) {
+    insp.innerHTML = panelHtml();
+    bindPanel(insp);
+    drawCurrentChart();
+  } else insp.innerHTML = "";
+  if (wasOpen !== !insp.hidden) {
+    clearTimeout(ajustTimer);
+    ajustTimer = setTimeout(() => cv.ajuster(), 30);
+  }
 }
 
-function bindPanel(panel) {
-  $$("input[type=range]", panel).forEach((inp) => {
+// ---------- panneau des paramètres (en bas) ----------
+
+function renderParams() {
+  const box = $("#parametres");
+  box.hidden = !S.params;
+  $("#btn-parametres").setAttribute("aria-pressed", S.params);
+  if (!S.params) return;
+  const ids = Object.keys(S.m.params);
+  box.innerHTML = `<header class="parametres-tete"><h3>Paramètres</h3>
+    <button class="icone-btn" data-act="fermer-params" aria-label="Masquer les paramètres">${icone("croix")}</button></header>
+    <div class="parametres-grille">${ids.map(slider).join("") || `<p class="note">Aucun paramètre.</p>`}</div>`;
+  $('[data-act="fermer-params"]', box).addEventListener("click", () => toggleParams(false));
+  bindSliders(box);
+}
+function toggleParams(v = !S.params) {
+  S.params = v;
+  renderParams();
+}
+
+// ---------- liaisons ----------
+
+function bindSliders(root) {
+  $$("input[type=range]", root).forEach((inp) => {
     let touched = false;
     const grab = () => {
       if (touched) return;
@@ -404,23 +417,32 @@ function bindPanel(panel) {
     inp.addEventListener("keydown", grab);
     inp.addEventListener("input", () => {
       grab();
-      const p = S.m.params[inp.dataset.p];
+      const pid = inp.dataset.p, p = S.m.params[pid];
       p.value = +inp.value;
-      inp.style.setProperty("--p", `${((p.value - p.min) / (p.max - p.min || 1)) * 100}%`);
-      inp.previousElementSibling.textContent = fmtNum(p.value, p.pct);
+      // le même paramètre peut être affiché deux fois (détails et panneau du bas)
+      $$(`input[data-p="${CSS.escape(pid)}"]`).forEach((o) => {
+        if (o !== inp) o.value = p.value;
+        o.style.setProperty("--p", `${((p.value - p.min) / (p.max - p.min || 1)) * 100}%`);
+        o.previousElementSibling.textContent = fmtNum(p.value, p.pct);
+      });
       recompute();
       drawCurrentChart();
-      const eq = $(".eq-carte", panel);
-      if (eq && S.sel?.type === "node" && getNode(S.m, S.sel.id)?.kind === "param") eq.outerHTML = eqCard(S.sel.id);
+      if (S.sel?.type === "node" && getNode(S.m, S.sel.id)?.kind === "param") {
+        const eq = $("#inspecteur .equations");
+        if (eq) eq.outerHTML = eqBlock(S.sel.id);
+      }
     });
     inp.addEventListener("change", () => { touched = false; save(); });
   });
+}
+
+function bindPanel(panel) {
+  bindSliders(panel);
   $$("[data-forme]", panel).forEach((b) => b.addEventListener("click", () => {
     snapshot();
     const n = chartNode();
-    S.ghost = n && S.res ? Float64Array.from(S.res.series[n.id]) : null;
+    const g = n && S.res ? Float64Array.from(S.res.series[n.id]) : null;
     setForm(S.m, getLink(S.m, S.sel.id), b.dataset.forme);
-    const g = S.ghost;
     refresh();
     S.ghost = g;
     drawCurrentChart();
@@ -430,8 +452,8 @@ function bindPanel(panel) {
     getLink(S.m, S.sel.id).sign = +b.dataset.signe;
     refresh();
   }));
-  $('[data-act="log"]', panel)?.addEventListener("change", (e) => { S.log = e.target.checked; drawCurrentChart(); });
   $('[data-act="supprimer"]', panel)?.addEventListener("click", deleteSelection);
+  $('[data-act="fermer"]', panel)?.addEventListener("click", () => select(null));
 }
 
 // ---------- feuilles ----------
@@ -449,14 +471,12 @@ function openEquations() {
   const { lines, params } = systemTex(S.m);
   const doc = latexDocument(S.m);
   const f = openSheet(`<div class="dialogue">
-    <header class="dialogue-tete"><h2>Équations du modèle</h2>
-      <button type="button" class="icone-btn" data-close aria-label="Fermer">${icone("croix")}</button></header>
-    <section class="carte eq-carte">${lines.map((l) => `<div class="eq">${tex(l, true)}</div>`).join("") || "<p>Aucune équation pour l'instant.</p>"}</section>
-    <h3 class="etiquette">Paramètres</h3>
+    ${dialogHead("Équations du modèle")}
+    <div class="equations">${lines.map((l) => `<div class="eq">${tex(l, true)}</div>`).join("") || "<p>Aucune équation pour l'instant.</p>"}</div>
     <p class="params-liste">${params.map((p) => `<span>${tex(p)}</span>`).join("")}</p>
     <footer class="dialogue-pied">
-      <button class="btn fantome" data-copier>${icone("copier")}Copier le LaTeX</button>
-      <button class="btn plein" data-telecharger>${icone("telecharger")}Télécharger le .tex</button>
+      <button class="btn" data-copier>${icone("copier")}Copier le LaTeX</button>
+      <button class="btn principal" data-telecharger>${icone("telecharger")}Télécharger le .tex</button>
     </footer></div>`);
   $("[data-copier]", f).addEventListener("click", () =>
     navigator.clipboard.writeText(doc).then(() => toast("LaTeX copié."), () => toast("Copie impossible : utilisez le téléchargement.")));
@@ -479,15 +499,18 @@ document.addEventListener("keydown", (e) => {
   if ((e.ctrlKey || e.metaKey) && k === "y") { e.preventDefault(); redo(); return; }
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   if (k === "v") setTool("select");
-  else if (k === "l" || k === "p") setTool("link");
+  else if (k === "l") setTool("link");
+  else if (k === "p") toggleParams();
   else if (k === "a" || k === "+") { e.preventDefault(); openAddDialog(); }
   else if ((k === "backspace" || k === "delete") && S.sel) { e.preventDefault(); deleteSelection(); }
 });
 
+$$("#mode [data-mode]").forEach((b) => b.addEventListener("click", () => setMode(b.dataset.mode)));
 $$(".outil[data-outil]").forEach((b) => b.addEventListener("click", () => setTool(b.dataset.outil)));
 $("#btn-ajouter").addEventListener("click", () => openAddDialog());
 $("#btn-annuler").addEventListener("click", undo);
 $("#btn-retablir").addEventListener("click", redo);
+$("#btn-parametres").addEventListener("click", () => toggleParams());
 $("#btn-exporter").addEventListener("click", openEquations);
 $("#btn-partager").addEventListener("click", () => {
   const url = shareUrl(S.m);
@@ -499,20 +522,17 @@ $("#btn-effacer").addEventListener("click", () => {
   if (!confirm("Repartir de la consommation seule ? (Annuler reste possible.)")) return;
   snapshot();
   S.m = initialModel();
-  S.sel = null; S.ghost = null; S.log = false;
+  S.sel = null; S.ghost = null;
   refresh();
   cv.recenter();
 });
 $("#btn-centrer").addEventListener("click", () => cv.recenter());
 $("#btn-zoom-plus").addEventListener("click", () => cv.zoom(1 / 1.25));
 $("#btn-zoom-moins").addEventListener("click", () => cv.zoom(1.25));
-$("#poignee").addEventListener("click", () => {
-  S.deplie = !S.deplie;
-  setReplie(mobile() && !S.deplie);
-});
-new ResizeObserver(() => drawCurrentChart()).observe($("#panneau"));
+new ResizeObserver(() => drawCurrentChart()).observe($("#inspecteur"));
 
 poserIcones();
 S.m = load();
+setMode(S.mode);
 setTool("select");
 refresh();
