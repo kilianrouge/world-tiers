@@ -142,9 +142,15 @@ export function addLink(m, spec) {
 export function linkVocabulary(m, L) {
   const ids = [L.from, ...m.links.filter((M) => M.toLink === L.id).map((M) => M.from), L.to];
   const uniq = [...new Set(ids)].map((id) => getNode(m, id)).filter(Boolean);
-  const voc = vocabulary(uniq.map((n) => ({ id: n.id, tex: n.tex })), uniq.filter((n) => n.kind !== "param").map((n) => n.id));
+  // chaque grandeur vient avec sa valeur initiale (R_0, C_0), qu'on peut taper
+  const syms = uniq.flatMap((n) => {
+    const p0 = n.params.init ?? n.params.base;
+    return [{ id: n.id, tex: n.tex }, ...(p0 && m.params[p0] ? [{ id: n.id, pid: p0, tex: m.params[p0].tex }] : [])];
+  });
+  const voc = vocabulary(syms, uniq.filter((n) => n.kind !== "param").map((n) => n.id));
   const cible = L.to !== L.from ? L.to : null;
-  for (const v of voc) if (cible && v.ref.id === cible) v.cache = true;
+  const deCible = (v) => v.ref.id === cible || v.ref.der === cible || (v.ref.pid && v.ref.pid.startsWith(`${cible}.`));
+  for (const v of voc) if (cible && deCible(v)) v.cache = true;
   return voc;
 }
 
@@ -206,7 +212,7 @@ export function compile(m) {
     const v = evalAll(y);
     for (const n of states) if (N[n.id].kind === "stock") v[n.id] = Math.max(0, v[n.id]);
     const dy = new Float64Array(y.length), der = {};
-    const get = (r) => (r.der ? der[r.der] : v[r.id]);
+    const get = (r) => (r.der ? der[r.der] : r.pid ? pv(r.pid) : v[r.id]);
     for (const id of order) {
       const stock = N[id].kind === "stock";
       const S = v[id], h = 0.005 * pv(N[id].params.init ?? N[id].params.base);

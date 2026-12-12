@@ -219,14 +219,31 @@ test("flèche R → C : terme proposé R ; dérivées jamais proposées", () => 
   const cr = addLink(m, { from: "C", to: "R" }).link;
   assert.equal(cr.expr, "C");
   const visibles = (L) => linkVocabulary(m, L).filter((v) => !v.cache).map((v) => v.nom);
-  assert.deepEqual(visibles(link), ["R"], "ni la cible C ni dR/dt");
-  assert.deepEqual(visibles(cr), ["C"]);
+  assert.deepEqual(visibles(link), ["R", "R_0"], "ni la cible C ni dR/dt");
+  assert.deepEqual(visibles(cr), ["C", "C_0"]);
   // boucle : terme R, puis « r R » quand on relie r
   addNode(m, "r");
   const { link: b } = addLink(m, { from: "R", to: "R" });
   assert.equal(b.expr, "R");
-  assert.deepEqual(visibles(b), ["R"]);
+  assert.deepEqual(visibles(b), ["R", "R_0"]);
   addLink(m, { from: "r", toLink: b.id });
   assert.equal(b.expr, "r R");
-  assert.deepEqual(visibles(b), ["R", "r"]);
+  assert.deepEqual(visibles(b), ["R", "R_0", "r"]);
+});
+
+test("valeurs initiales : R_0 se tape et se propose", () => {
+  const m = initialModel();
+  addNode(m, "R");
+  const { link } = addLink(m, { from: "R", to: "C" });
+  const visibles = linkVocabulary(m, link).filter((v) => !v.cache).map((v) => v.nom);
+  assert.deepEqual(visibles, ["R", "R_0"], "C et C_0 (la cible) ne sont pas proposés");
+  setExpr(m, link, "g0 R/R_0");
+  assert.match(parseLink(m, link).err, /g0|relié/);
+  addNode(m, "g");
+  addLink(m, { from: "g", toLink: link.id });
+  setExpr(m, link, "g C_0 R/R0");
+  assert.equal(parseLink(m, link).err, undefined);
+  assert.deepEqual(equations(m, "C"), ["\\frac{dC}{dt} = g\\,C_0\\,\\frac{R}{R_0}"]);
+  const C = simulate(m).series.C;
+  assert.ok(Math.abs(C[2] - (1 + 0.03 * 1)) < 1e-3, `C(1) = ${C[2]}`); // R reste à R_0 : +g C_0 par an
 });

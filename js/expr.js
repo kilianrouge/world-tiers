@@ -21,7 +21,7 @@ export function vocabulary(syms, ders = []) {
     const alias = new Set([nom, nom.replace(/_/g, "")]);
     const g = s.tex.match(/^\\([a-zA-Z]+)/);
     if (g && GREC[g[1]]) alias.add(nom.replace(g[1], GREC[g[1]]));
-    out.push({ nom, alias: [...alias], tex: s.tex, ref: { id: s.id } });
+    out.push({ nom, alias: [...alias], tex: s.tex, ref: s.pid ? { pid: s.pid } : { id: s.id } });
   }
   for (const id of ders) {
     const s = syms.find((x) => x.id === id);
