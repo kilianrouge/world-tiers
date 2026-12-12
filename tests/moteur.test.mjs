@@ -90,3 +90,18 @@ test("puissance avec α = 1 = proportionnelle", () => {
   m.params[L.params.alpha].value = 1;
   check(m, REF.s3, "puissance α = 1");
 });
+
+test("brique libre : un stock de pollution alimenté par C", () => {
+  const m = scenario(3);
+  const P = addNode(m, null, 0, 0, { nom: "Pollution", tex: "P", kind: "stock" });
+  assert.equal(P.id, "P");
+  assert.ok(!addLink(m, { from: "C", to: "P" }).err);
+  const L = m.links.find((L) => L.to === "P");
+  L.sign = 1;
+  assert.ok(!addLink(m, { from: "P", to: "P" }).err, "boucle sur une brique libre");
+  const res = simulate(m);
+  assert.ok(res.series.P.at(-1) > 100);
+  assert.deepEqual(equations(m, "P"), ["\\frac{dP}{dt} = C + r_{P}\\,P"]);
+  const P2 = addNode(m, null, 0, 0, { nom: "Autre", tex: "P", kind: "param" });
+  assert.equal(P2.id, "P2");
+});

@@ -1,15 +1,13 @@
-// Le schéma : nœuds, flèches tracées à main levée (façon Loopy), sélection.
-// Gestes :
-//   - glisser depuis un nœud vers un autre nœud : flèche ;
-//   - glisser depuis un nœud et revenir dessus : boucle ;
-//   - glisser depuis un nœud vers une flèche : modulation ;
-//   - toucher : sélectionner ; appui long puis glisser : déplacer un nœud ;
-//   - glisser dans le vide : déplacer la vue ; molette ou deux doigts : zoom.
+// Le schéma : briques et flèches, avec deux outils.
+//   - Sélection : toucher pour sélectionner, glisser une brique pour la déplacer,
+//     glisser dans le vide pour déplacer la vue, double-toucher le vide pour ajouter une brique.
+//   - Lien (crayon) : glisser d'une brique à une autre = flèche ; revenir sur la brique = boucle ;
+//     lâcher sur une flèche = modulation.
+// Zoom : pincement, ou Ctrl/Cmd + molette.
 
 const NS = "http://www.w3.org/2000/svg";
-const SIZE = { var: { r: 30 }, stock: { w: 96, h: 56 }, param: { w: 84, h: 34 } };
-const LONG_PRESS = 380;
-const TAP = 7; // px écran
+export const SIZE = { var: { r: 34 }, stock: { w: 112, h: 64 }, param: { w: 92, h: 36 } };
+const TAP = 6; // px écran
 
 const el = (tag, attrs = {}, parent) => {
   const e = document.createElementNS(NS, tag);
@@ -61,17 +59,20 @@ function distToPolyline(p, pts) {
   return best;
 }
 
-// Texte d'un symbole : « R_{max} » → R + indice.
-function symbol(parent, tex, x, y, size) {
-  const t = el("text", { x, y, class: "sym", "text-anchor": "middle", "font-size": size }, parent);
+// Symbole d'une brique, avec les polices de KaTeX : « R_{max} » → R italique + indice droit.
+function symbol(parent, tex, y, size) {
+  const t = el("text", { x: 0, y, class: "sym", "text-anchor": "middle", "font-size": size }, parent);
   const m = tex.match(/^\\bar\{(.+)\}$/);
   const raw = m ? m[1] : tex;
-  const [main, sub] = raw.split("_");
-  const a = el("tspan", {}, t);
-  a.textContent = main;
+  const i = raw.indexOf("_");
+  const main = i < 0 ? raw : raw.slice(0, i), sub = i < 0 ? "" : raw.slice(i + 1);
+  const greek = { alpha: "α", beta: "β", gamma: "γ", delta: "δ", eta: "η", kappa: "κ", lambda: "λ", mu: "μ",
+    pi: "π", rho: "ρ", sigma: "σ", tau: "τ", phi: "φ", theta: "θ", epsilon: "ε", omega: "ω" };
+  const clean = (s) => s.replace(/\\([a-zA-Z]+)/g, (_, g) => greek[g] ?? g).replace(/[{}]/g, "");
+  el("tspan", {}, t).textContent = clean(main);
   if (sub) {
-    const s = el("tspan", { class: "sub", "baseline-shift": "sub", "font-size": size * 0.62 }, t);
-    s.textContent = sub.replace(/[{}]/g, "");
+    const s = el("tspan", { class: "sub", dy: size * 0.22, "font-size": size * 0.6 }, t);
+    s.textContent = clean(sub);
   }
   return t;
 }
@@ -82,22 +83,25 @@ export function createCanvas(svg, cb) {
   let userView = false;
   let geom = {};
   let press = null;
+  let tool = "select";
   const pointers = new Map();
   let pinch = null;
   let hoverTarget = null;
+  let lastTap = { t: 0, x: 0, y: 0 };
 
+  const defs = el("defs", {}, svg);
+  const f = el("filter", { id: "ombre", x: "-30%", y: "-30%", width: "160%", height: "170%" }, defs);
+  el("feDropShadow", { dx: 0, dy: 1.5, stdDeviation: 1.6, "flood-color": "#0d2a2d", "flood-opacity": 0.10 }, f);
+  el("feDropShadow", { dx: 0, dy: 6, stdDeviation: 7, "flood-color": "#0d2a2d", "flood-opacity": 0.10 }, f);
+  for (const cls of ["pos", "neg", "mod", "sel"]) {
+    const mk = el("marker", { id: `tip-${cls}`, viewBox: "0 0 12 12", refX: 9, refY: 6, markerWidth: 12, markerHeight: 12,
+      orient: "auto-start-reverse", markerUnits: "userSpaceOnUse" }, defs);
+    el("path", { d: "M1,1.5 L10.5,6 L1,10.5 Q3.2,6 1,1.5 z", class: `tip ${cls}` }, mk);
+  }
   const root = el("g", {}, svg);
   const gLinks = el("g", { class: "links" }, root);
   const gNodes = el("g", { class: "nodes" }, root);
   const draft = el("path", { class: "draft" }, root);
-  // pointe de flèche
-  const defs = el("defs", {}, svg);
-  for (const [id, cls] of [["tip-pos", "pos"], ["tip-neg", "neg"], ["tip-mod", "mod"], ["tip-sel", "sel"]]) {
-    const mk = el("marker", { id, viewBox: "0 0 10 10", refX: 8.5, refY: 5, markerWidth: 7, markerHeight: 7,
-      orient: "auto-start-reverse", markerUnits: "userSpaceOnUse" }, defs);
-    el("path", { d: "M0,0.5 L10,5 L0,9.5 z", class: `tip ${cls}` }, mk);
-    mk.setAttribute("markerWidth", 11); mk.setAttribute("markerHeight", 11);
-  }
 
   const applyView = () => svg.setAttribute("viewBox", `${view.x} ${view.y} ${view.w} ${view.h}`);
   const scale = () => {
@@ -111,20 +115,26 @@ export function createCanvas(svg, cb) {
     return [p.x, p.y];
   };
 
+  // Cadre la vue sur les briques, dans la zone laissée libre par la barre et le panneau.
   function fit() {
-    if (!model || !model.nodes.length) return;
-    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-    for (const n of model.nodes) {
-      x0 = Math.min(x0, n.x - 70); x1 = Math.max(x1, n.x + 70);
-      y0 = Math.min(y0, n.y - 150); y1 = Math.max(y1, n.y + 60);
-    }
+    if (!model) return;
     const r = svg.getBoundingClientRect();
-    const aspect = (r.width || 4) / (r.height || 3);
-    let w = Math.max(x1 - x0 + 80, 560), h = Math.max(y1 - y0 + 60, 360);
-    if (w / h < aspect) w = h * aspect; else h = w / aspect;
-    view = { x: (x0 + x1) / 2 - w / 2, y: (y0 + y1) / 2 - h / 2, w, h };
+    const W = r.width || 800, H = r.height || 600;
+    const ins = cb.insets?.() ?? { top: 0, right: 0, bottom: 0, left: 0 };
+    const aw = Math.max(W - ins.left - ins.right, 160), ah = Math.max(H - ins.top - ins.bottom, 160);
+    let x0 = -120, y0 = -60, x1 = 120, y1 = 60;
+    if (model.nodes.length) {
+      x0 = y0 = Infinity; x1 = y1 = -Infinity;
+      for (const n of model.nodes) {
+        x0 = Math.min(x0, n.x - 80); x1 = Math.max(x1, n.x + 80);
+        y0 = Math.min(y0, n.y - (loopOn(n) ? 150 : 60)); y1 = Math.max(y1, n.y + 70);
+      }
+    }
+    const s = Math.max((x1 - x0) / aw, (y1 - y0) / ah, 1 / 1.15);
+    view = { w: W * s, h: H * s, x: (x0 + x1) / 2 - (ins.left + aw / 2) * s, y: (y0 + y1) / 2 - (ins.top + ah / 2) * s };
     applyView();
   }
+  const loopOn = (n) => model.links.some((L) => !L.toLink && L.from === n.id && L.to === n.id);
 
   // ----- géométrie des flèches -----
   function computeGeom() {
@@ -172,6 +182,13 @@ export function createCanvas(svg, cb) {
   }
 
   // ----- dessin -----
+  function nodeShape(n, g, cls, pad = 0) {
+    if (n.kind === "var") return el("circle", { r: SIZE.var.r + pad, class: cls }, g);
+    const s = SIZE[n.kind];
+    const rx = n.kind === "param" ? s.h / 2 + pad : 14 + pad;
+    return el("rect", { x: -s.w / 2 - pad, y: -s.h / 2 - pad, width: s.w + 2 * pad, height: s.h + 2 * pad, rx, class: cls }, g);
+  }
+
   function render(m, selection, linkKinds) {
     model = m; sel = selection; kinds = linkKinds || {};
     computeGeom();
@@ -184,18 +201,15 @@ export function createCanvas(svg, cb) {
       const cls = kind === "modulation" ? "mod" : L.sign < 0 ? "neg" : "pos";
       const isSel = sel?.type === "link" && sel.id === L.id;
       const grp = el("g", { class: `link ${cls}${isSel ? " selected" : ""}${hoverTarget === L.id ? " target" : ""}`, "data-link": L.id }, gLinks);
-      if (isSel) el("path", { d: g.d, class: "halo" }, grp);
+      if (isSel || hoverTarget === L.id) el("path", { d: g.d, class: "halo" }, grp);
       el("path", { d: g.d, class: "stroke", "marker-end": `url(#tip-${isSel ? "sel" : cls})` }, grp);
       el("path", { d: g.d, class: "hit" }, grp);
       if (kind === "modulation") {
-        el("circle", { cx: g.target[0], cy: g.target[1], r: 3.5, class: "mod-dot" }, grp);
+        el("circle", { cx: g.target[0], cy: g.target[1], r: 4.5, class: "mod-dot" }, grp);
       } else {
-        // polarité, à la manière des diagrammes causaux : près de la pointe
-        const n = g.pts.length - 1, i = Math.round(n * 0.8);
-        const [x0, y0] = g.pts[i - 1], [x1, y1] = g.pts[i + 1];
-        const d = Math.hypot(x1 - x0, y1 - y0) || 1;
-        const px = g.pts[i][0] + (-(y1 - y0) / d) * 13, py = g.pts[i][1] + ((x1 - x0) / d) * 13;
-        const t = el("text", { x: px, y: py + 6, "text-anchor": "middle", class: "polarite" }, grp);
+        const [bx, by] = g.pts[Math.round((g.pts.length - 1) * (kind === "boucle" ? 0.5 : 0.55))];
+        el("circle", { cx: bx, cy: by, r: 9.5, class: "badge" }, grp);
+        const t = el("text", { x: bx, y: by + 4.6, "text-anchor": "middle", class: "badge-t" }, grp);
         t.textContent = L.sign < 0 ? "−" : "+";
       }
     }
@@ -203,13 +217,11 @@ export function createCanvas(svg, cb) {
       const isSel = sel?.type === "node" && sel.id === n.id;
       const g = el("g", { class: `node ${n.kind}${isSel ? " selected" : ""}${hoverTarget === n.id ? " target" : ""}`, "data-node": n.id,
         transform: `translate(${n.x},${n.y})` }, gNodes);
-      if (n.kind === "var") el("circle", { r: SIZE.var.r, class: "shape" }, g);
-      else {
-        const s = SIZE[n.kind];
-        el("rect", { x: -s.w / 2, y: -s.h / 2, width: s.w, height: s.h, class: "shape" }, g);
-      }
-      symbol(g, n.tex, 0, n.kind === "param" ? -4 : 8, n.kind === "param" ? 22 : 25);
-      const name = el("text", { x: 0, y: n.kind === "param" ? 31 : (n.kind === "var" ? SIZE.var.r : SIZE[n.kind].h / 2) + 19, "text-anchor": "middle", class: "nom" }, g);
+      if (isSel || hoverTarget === n.id) nodeShape(n, g, "ring", 6);
+      nodeShape(n, g, "shape");
+      symbol(g, n.tex, n.kind === "param" ? 6 : 9, n.kind === "param" ? 19 : 27);
+      const below = n.kind === "var" ? SIZE.var.r : SIZE[n.kind].h / 2;
+      const name = el("text", { x: 0, y: below + 20, "text-anchor": "middle", class: "nom" }, g);
       name.textContent = n.nom;
     }
     if (!userView) fit();
@@ -230,7 +242,6 @@ export function createCanvas(svg, cb) {
     }
     return best;
   };
-
   function targetOf(p, from) {
     const n = nodeAt(p, 10);
     if (n) return { node: n };
@@ -241,11 +252,10 @@ export function createCanvas(svg, cb) {
 
   // ----- gestes -----
   svg.addEventListener("pointerdown", (e) => {
-    if (!model) return;
+    if (!model || e.button > 0) return;
     try { svg.setPointerCapture(e.pointerId); } catch { /* pointeur synthétique */ }
     pointers.set(e.pointerId, [e.clientX, e.clientY]);
     if (pointers.size === 2) {
-      clearTimeout(press?.timer);
       press = null;
       draft.setAttribute("d", "");
       const [a, b] = [...pointers.values()];
@@ -255,14 +265,10 @@ export function createCanvas(svg, cb) {
     const p = toSvg(e);
     const n = nodeAt(p);
     const c = [e.clientX, e.clientY];
-    if (n) {
-      press = { type: "node", node: n, c0: c, path: [[n.x, n.y], p], maxD: 0 };
-      press.timer = setTimeout(() => {
-        if (press?.type === "node") { press.type = "move"; svg.classList.add("moving"); }
-      }, LONG_PRESS);
-    } else {
+    if (n) press = { type: "node", node: n, c0: c, p0: p, n0: [n.x, n.y], path: [[n.x, n.y], p], maxD: 0 };
+    else {
       const L = linkAt(p);
-      press = L ? { type: "link", link: L, c0: c } : { type: "pan", c0: c, view: { ...view } };
+      press = L ? { type: "link", link: L, c0: c } : { type: "pan", c0: c, p0: p, view: { ...view } };
     }
   });
 
@@ -283,10 +289,7 @@ export function createCanvas(svg, cb) {
     if (!press) return;
     const c = [e.clientX, e.clientY];
     const moved = Math.hypot(c[0] - press.c0[0], c[1] - press.c0[1]);
-    if (press.type === "node" && moved > TAP) {
-      clearTimeout(press.timer);
-      press.type = "draw";
-    }
+    if (press.type === "node" && moved > TAP) press.type = tool === "link" ? "draw" : "move";
     if (press.type === "draw") {
       const p = toSvg(e);
       press.path.push(p);
@@ -298,13 +301,16 @@ export function createCanvas(svg, cb) {
       if (want !== hoverTarget) { hoverTarget = want; render(model, sel, kinds); }
     } else if (press.type === "move") {
       const p = toSvg(e);
-      press.node.x = p[0]; press.node.y = p[1];
+      press.node.x = Math.round(press.n0[0] + p[0] - press.p0[0]);
+      press.node.y = Math.round(press.n0[1] + p[1] - press.p0[1]);
+      svg.classList.add("moving");
       render(model, sel, kinds);
     } else if (press.type === "pan" && moved > TAP) {
       const s = scale();
       view.x = press.view.x - (c[0] - press.c0[0]) * s;
       view.y = press.view.y - (c[1] - press.c0[1]) * s;
       userView = true;
+      svg.classList.add("panning");
       applyView();
     }
   });
@@ -313,8 +319,7 @@ export function createCanvas(svg, cb) {
     pointers.delete(e.pointerId);
     if (pinch) { if (pointers.size < 2) pinch = null; return; }
     if (!press) return;
-    clearTimeout(press.timer);
-    svg.classList.remove("moving");
+    svg.classList.remove("moving", "panning");
     const pr = press;
     press = null;
     draft.setAttribute("d", "");
@@ -325,7 +330,15 @@ export function createCanvas(svg, cb) {
     else if (pr.type === "link") cb.onSelect({ type: "link", id: pr.link.id });
     else if (pr.type === "pan") {
       const moved = Math.hypot(e.clientX - pr.c0[0], e.clientY - pr.c0[1]);
-      if (moved <= TAP) cb.onSelect(null);
+      if (moved > TAP) return;
+      const now = Date.now();
+      if (now - lastTap.t < 380 && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 24) {
+        lastTap.t = 0;
+        cb.onAddAt?.(pr.p0);
+      } else {
+        lastTap = { t: now, x: e.clientX, y: e.clientY };
+        cb.onSelect(null);
+      }
     } else if (pr.type === "move") cb.onMoved(pr.node);
     else if (pr.type === "draw") {
       const p = toSvg(e);
@@ -335,29 +348,45 @@ export function createCanvas(svg, cb) {
         else cb.onSelect({ type: "node", id: pr.node.id });
       } else if (tg?.node) cb.onLink({ from: pr.node.id, to: tg.node.id });
       else if (tg?.link) cb.onLink({ from: pr.node.id, toLink: tg.link.id });
-      else { cb.onHint("Terminez la flèche sur une variable, ou sur une autre flèche."); render(model, sel, kinds); }
+      else { cb.onHint("Terminez le lien sur une brique, ou sur une autre flèche."); render(model, sel, kinds); }
     }
   };
   svg.addEventListener("pointerup", end);
   svg.addEventListener("pointercancel", end);
 
-  // Zoom : pincement sur pavé tactile (ctrlKey) ou Ctrl/Cmd + molette.
-  // La molette seule laisse défiler la page.
   svg.addEventListener("wheel", (e) => {
     if (!e.ctrlKey && !e.metaKey) return;
     e.preventDefault();
-    const p = toSvg(e);
-    let k = Math.exp(e.deltaY * 0.01);
+    zoomAt(toSvg(e), Math.exp(e.deltaY * 0.01));
+  }, { passive: false });
+
+  function zoomAt(p, k) {
     k = Math.min(Math.max(k, 240 / view.w), 6000 / view.w);
     view = { x: p[0] - (p[0] - view.x) * k, y: p[1] - (p[1] - view.y) * k, w: view.w * k, h: view.h * k };
     userView = true;
     applyView();
-  }, { passive: false });
+  }
 
-  window.addEventListener("resize", () => { if (!userView) fit(); });
+  new ResizeObserver(() => { if (!userView && model) fit(); }).observe(svg);
 
   return {
     render,
     recenter() { userView = false; fit(); },
+    /** Recadre seulement si l'utilisateur n'a pas déplacé la vue. */
+    ajuster() { if (!userView) fit(); },
+    zoom(k) { zoomAt([view.x + view.w / 2, view.y + view.h / 2], k); },
+    setTool(t) { tool = t; svg.dataset.outil = t; },
+    /** Un point libre près du centre de la zone visible. */
+    freeSpot(pref) {
+      const r = svg.getBoundingClientRect(), s = scale();
+      const ins = cb.insets?.() ?? { top: 0, right: 0, bottom: 0, left: 0 };
+      let [x, y] = pref ?? [view.x + (ins.left + (r.width - ins.left - ins.right) / 2) * s,
+        view.y + (ins.top + (r.height - ins.top - ins.bottom) / 2) * s];
+      for (let k = 0; k < 24 && model.nodes.some((n) => Math.abs(n.x - x) < 130 && Math.abs(n.y - y) < 100); k++) {
+        const a = k * 2.4, d = 60 + 18 * k;
+        x += Math.cos(a) * d; y += Math.sin(a) * d * 0.7;
+      }
+      return [Math.round(x), Math.round(y)];
+    },
   };
 }

@@ -60,17 +60,43 @@ function mkParam(m, id, tpl) {
   return id;
 }
 
-export function addNode(m, key, x, y) {
-  const L = LIB[key];
-  if (!L || getNode(m, key)) return null;
-  const n = { id: key, lib: key, kind: L.kind, tex: L.tex, nom: L.nom,
-    x: x ?? L.pos[0], y: y ?? L.pos[1], params: {} };
-  if (L.kind === "var") n.params.base = mkParam(m, `${key}.base`, L.base);
-  if (L.kind === "stock") n.params.init = mkParam(m, `${key}.init`, L.init);
-  if (L.kind === "param") n.params.valeur = mkParam(m, `${key}.valeur`, L.valeur);
+/** Le gabarit d'une brique hors bibliothèque : plages génériques, à ajuster aux curseurs. */
+export function customTemplate({ nom, tex, kind }) {
+  const t = { kind, tex, nom, sujet: nom.toLowerCase(), desc: "Brique créée par vous.", pos: null };
+  if (kind === "var") {
+    t.base = { tex: `\\bar{${tex}}`, label: `${nom} de base (à t = 0)`, value: 1, min: 0, max: 10, step: 0.05 };
+    t.boucle = { tex: `g_{${tex}}`, label: `Croissance de ${nom.toLowerCase()}`, value: 0.02, min: -0.1, max: 0.1, step: 0.001, pct: true };
+  } else if (kind === "stock") {
+    t.init = { tex: `${tex}_0`, label: `${nom} initial(e)`, value: 100, min: 0, max: 1000, step: 5 };
+    t.boucle = { tex: `r_{${tex}}`, label: `Taux de croissance de ${nom.toLowerCase()}`, value: 0.03, min: -0.1, max: 0.15, step: 0.001, pct: true };
+  } else {
+    t.valeur = { tex, label: nom, value: 1, min: 0, max: 10, step: 0.05 };
+  }
+  return t;
+}
+
+/** Ajoute une brique : clé de bibliothèque, ou gabarit {nom, tex, kind} pour une brique libre. */
+export function addNode(m, key, x, y, custom = null) {
+  const L = custom ? customTemplate(custom) : LIB[key];
+  if (!L) return null;
+  let id = key;
+  if (custom) {
+    const root = (custom.tex.replace(/[^A-Za-z0-9]/g, "") || "X").slice(0, 12);
+    id = root;
+    for (let k = 2; getNode(m, id) || LIB[id]; k++) id = `${root}${k}`;
+  } else if (getNode(m, key)) return null;
+  const n = { id, lib: custom ? null : key, kind: L.kind, tex: L.tex, nom: L.nom,
+    x: x ?? L.pos?.[0] ?? 0, y: y ?? L.pos?.[1] ?? 0, params: {} };
+  if (custom) { n.sujet = L.sujet; n.boucle = L.boucle; }
+  if (L.kind === "var") n.params.base = mkParam(m, `${id}.base`, L.base);
+  if (L.kind === "stock") n.params.init = mkParam(m, `${id}.init`, L.init);
+  if (L.kind === "param") n.params.valeur = mkParam(m, `${id}.valeur`, L.valeur);
   m.nodes.push(n);
   return n;
 }
+
+const loopTpl = (n) => (n.lib ? LIB[n.lib]?.boucle : n.boucle);
+export const sujetOf = (n) => (n.lib ? LIB[n.lib]?.sujet : n.sujet) || n.nom;
 
 /** Modèle de départ : la consommation seule. */
 export function initialModel() {
@@ -121,7 +147,7 @@ export function checkLink(m, spec) {
   if (!B) return "Terminez la flèche sur une variable ou sur une flèche.";
   if (B.kind === "param") return "Un paramètre est constant : aucune flèche ne peut y arriver.";
   if (A.id === B.id && A.kind === "param") return "Un paramètre ne peut pas boucler sur lui-même.";
-  if (A.id === B.id && !LIB[A.lib]?.boucle) return "Cette variable ne peut pas boucler sur elle-même.";
+  if (A.id === B.id && !loopTpl(A)) return "Cette variable ne peut pas boucler sur elle-même.";
   if (m.links.some((L) => !L.toLink && L.from === A.id && L.to === B.id)) return "Cette flèche existe déjà.";
   return null;
 }
@@ -136,7 +162,7 @@ export function addLink(m, spec) {
   const kind = linkKind(m, L);
   if (kind === "boucle") {
     L.form = "exponentielle";
-    L.params.taux = mkParam(m, `${id}.taux`, LIB[getNode(m, L.from).lib].boucle);
+    L.params.taux = mkParam(m, `${id}.taux`, loopTpl(getNode(m, L.from)));
   } else if (kind === "terme") {
     L.form = "lineaire";
     L.sign = spec.sign ?? (getNode(m, L.from).kind === "param" ? 1 : -1);
