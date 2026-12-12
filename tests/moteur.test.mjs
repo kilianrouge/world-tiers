@@ -187,3 +187,24 @@ test("saisie : opérateurs usuels", () => {
   setExpr(m, L, "r exp R");
   assert.match(parseLink(m, L).err, /exp/);
 });
+
+test("saisie : min, max, trigonométrie", () => {
+  const m = scenario(5);
+  const L = loopOf(m, "R");
+  setExpr(m, L, "r min(R, R_max - R) + max(R; 1, 2) sin(R) cos(pi R) tanh(R) arctan(R)");
+  assert.equal(parseLink(m, L).err, undefined);
+  assert.match(equations(m, "R")[0], /\\min\\left\(R,\\,R_{max} - R\\right\)/);
+  assert.match(equations(m, "R")[0], /\\cos\\left\(\\pi\\,R\\right\)/);
+  setExpr(m, L, "max(R)");
+  assert.match(parseLink(m, L).err, /au moins deux/);
+  setExpr(m, L, "sin(R, R)");
+  assert.match(parseLink(m, L).err, /un seul argument/);
+  setExpr(m, L, "1,5 R");
+  assert.equal(parseLink(m, L).err, undefined, "virgule décimale");
+  setExpr(m, L, "R, R");
+  assert.match(parseLink(m, L).err, /Virgule/);
+  // le calcul suit : min(R, 0) = 0 → dR/dt = -C seulement
+  setExpr(m, L, "min(r R, 0)");
+  const R = simulate(m).series.R;
+  assert.ok(R.at(-1) < R[0]);
+});

@@ -32,15 +32,35 @@ export function vocabulary(syms, ders = []) {
   return out;
 }
 
-// Fonctions usuelles : ln et log sont le logarithme naturel.
+// Fonctions usuelles : ln et log sont le logarithme naturel ; min et max prennent plusieurs arguments.
+const un = (cmd) => ({ n: 1, tex: ([a]) => `${cmd}\\left(${a}\\right)` });
 const FONCTIONS = {
-  exp: { tex: (a) => `\\exp\\left(${a}\\right)`, f: Math.exp },
-  ln: { tex: (a) => `\\ln\\left(${a}\\right)`, f: Math.log },
-  log: { tex: (a) => `\\ln\\left(${a}\\right)`, f: Math.log },
-  sqrt: { tex: (a) => `\\sqrt{${a}}`, f: Math.sqrt },
-  racine: { tex: (a) => `\\sqrt{${a}}`, f: Math.sqrt },
-  abs: { tex: (a) => `\\left|${a}\\right|`, f: Math.abs },
+  exp: { ...un("\\exp"), f: Math.exp },
+  ln: { ...un("\\ln"), f: Math.log },
+  log: { ...un("\\ln"), f: Math.log },
+  log10: { n: 1, tex: ([a]) => `\\log_{10}\\left(${a}\\right)`, f: Math.log10 },
+  sqrt: { n: 1, tex: ([a]) => `\\sqrt{${a}}`, f: Math.sqrt },
+  racine: { n: 1, tex: ([a]) => `\\sqrt{${a}}`, f: Math.sqrt },
+  abs: { n: 1, tex: ([a]) => `\\left|${a}\\right|`, f: Math.abs },
+  sin: { ...un("\\sin"), f: Math.sin },
+  cos: { ...un("\\cos"), f: Math.cos },
+  tan: { ...un("\\tan"), f: Math.tan },
+  asin: { ...un("\\arcsin"), f: Math.asin },
+  acos: { ...un("\\arccos"), f: Math.acos },
+  atan: { ...un("\\arctan"), f: Math.atan },
+  arcsin: { ...un("\\arcsin"), f: Math.asin },
+  arccos: { ...un("\\arccos"), f: Math.acos },
+  arctan: { ...un("\\arctan"), f: Math.atan },
+  sinh: { ...un("\\sinh"), f: Math.sinh },
+  cosh: { ...un("\\cosh"), f: Math.cosh },
+  tanh: { ...un("\\tanh"), f: Math.tanh },
+  floor: { n: 1, tex: ([a]) => `\\left\\lfloor ${a}\\right\\rfloor`, f: Math.floor },
+  ceil: { n: 1, tex: ([a]) => `\\left\\lceil ${a}\\right\\rceil`, f: Math.ceil },
+  min: { n: 0, tex: (as) => `\\min\\left(${as.join(",\\,")}\\right)`, f: Math.min },
+  max: { n: 0, tex: (as) => `\\max\\left(${as.join(",\\,")}\\right)`, f: Math.max },
 };
+// Constantes : seulement si aucune brique ne porte ce nom.
+const CONSTANTES = { pi: { tex: "\\pi", v: Math.PI }, "π": { tex: "\\pi", v: Math.PI } };
 export const NOMS_FONCTIONS = Object.keys(FONCTIONS);
 
 function tokenize(src, voc) {
@@ -54,6 +74,7 @@ function tokenize(src, voc) {
     if (num) { toks.push({ t: "num", v: parseFloat(num[0].replace(",", ".")) }); i += num[0].length; continue; }
     if (c === "?" || c === "□") { toks.push({ t: "hole" }); i++; continue; }
     if (src.startsWith("**", i)) { toks.push({ t: "op", v: "^" }); i += 2; continue; }
+    if (c === "," || c === ";") { toks.push({ t: "op", v: "," }); i++; continue; }
     if ("+-−–*×·⋅./÷:^()[]{}".includes(c)) {
       const v = { "−": "-", "–": "-", "×": "*", "·": "*", "⋅": "*", ".": "*", "÷": "/", ":": "/",
         "[": "(", "{": "(", "]": ")", "}": ")" }[c] ?? c;
@@ -64,6 +85,8 @@ function tokenize(src, voc) {
     const fn = NOMS_FONCTIONS.filter((f) => src.startsWith(f, i)).sort((a, b) => b.length - a.length)[0];
     if (fn && (!hit || fn.length > hit.a.length)) { toks.push({ t: "fn", v: fn }); i += fn.length; continue; }
     if (hit) { toks.push({ t: "sym", v: hit.v }); i += hit.a.length; continue; }
+    const cst = Object.keys(CONSTANTES).find((k) => src.startsWith(k, i));
+    if (cst) { toks.push({ t: "cst", v: cst }); i += cst.length; continue; }
     const word = src.slice(i).match(/^[\p{L}_][\p{L}\d_]*/u)?.[0] ?? c;
     throw new Error(`« ${word} » n'est pas relié à cette flèche.`);
   }
@@ -84,14 +107,19 @@ export function parse(src, voc, { holes = false } = {}) {
     if (k.t === "num") { i++; return { t: "num", v: k.v }; }
     if (k.t === "hole") { i++; return { t: "hole", k: nHoles++ }; }
     if (k.t === "sym") { i++; return { t: "sym", ref: k.v.ref, tex: k.v.tex }; }
+    if (k.t === "cst") { i++; return { t: "cst", c: k.v }; }
     if (k.t === "fn") {
       i++;
       if (!isOp("(")) throw new Error(`Après ${k.v}, ouvrez une parenthèse : ${k.v}(…).`);
       i++;
-      const a = sum();
+      const args = [sum()];
+      while (isOp(",")) { i++; args.push(sum()); }
       if (!isOp(")")) throw new Error("Parenthèse non fermée.");
       i++;
-      return { t: "fn", f: k.v, a };
+      const n = FONCTIONS[k.v].n;
+      if (n && args.length !== n) throw new Error(`${k.v} prend un seul argument.`);
+      if (!n && args.length < 2) throw new Error(`${k.v} compare au moins deux termes : ${k.v}(a, b).`);
+      return { t: "fn", f: k.v, args };
     }
     if (k.v === "(") {
       i++;
@@ -131,7 +159,8 @@ export function parse(src, voc, { holes = false } = {}) {
     return a;
   };
   const e = sum();
-  if (i < toks.length) throw new Error(isOp(")") ? "Parenthèse fermante en trop." : "Expression mal formée.");
+  if (i < toks.length) throw new Error(isOp(")") ? "Parenthèse fermante en trop."
+    : isOp(",") ? "Virgule hors de min( ) ou max( ) : pour un nombre décimal, écrivez 0.5 ou 0,5." : "Expression mal formée.");
   if (nHoles && !holes) throw new Error("Complétez les cases vides.");
   return e;
 }
@@ -153,6 +182,7 @@ export function refs(e, out = []) {
   if (e.t === "sym") out.push(e.ref);
   if (e.a) refs(e.a, out);
   if (e.b) refs(e.b, out);
+  if (e.args) e.args.forEach((a) => refs(a, out));
   return out;
 }
 
@@ -165,7 +195,8 @@ export function toTex(e) {
     case "num": return fmt(e.v);
     case "hole": return `\\htmlData{case=${e.k}}{\\boxed{\\phantom{R}}}`;
     case "sym": return e.tex;
-    case "fn": return FONCTIONS[e.f].tex(toTex(e.a));
+    case "fn": return FONCTIONS[e.f].tex(e.args.map((a) => toTex(a)));
+    case "cst": return CONSTANTES[e.c].tex;
     case "par": return `\\left(${toTex(e.a)}\\right)`;
     case "neg": return `-${toTex(e.a)}`;
     case "add": return `${toTex(e.a)} + ${toTex(e.b)}`;
@@ -189,7 +220,8 @@ export function toFn(e) {
     case "num": { const v = e.v; return () => v; }
     case "sym": { const r = e.ref; return (get) => get(r); }
     case "par": return toFn(e.a);
-    case "fn": { const a = toFn(e.a), f = FONCTIONS[e.f].f; return (g) => f(a(g)); }
+    case "fn": { const as = e.args.map(toFn), f = FONCTIONS[e.f].f; return (g) => f(...as.map((a) => a(g))); }
+    case "cst": { const v = CONSTANTES[e.c].v; return () => v; }
     case "neg": { const a = toFn(e.a); return (g) => -a(g); }
     case "add": { const a = toFn(e.a), b = toFn(e.b); return (g) => a(g) + b(g); }
     case "sub": { const a = toFn(e.a), b = toFn(e.b); return (g) => a(g) - b(g); }

@@ -3,6 +3,7 @@
 import { LIB } from "./library.js";
 import { simulate, addNode, addLink, getNode, getLink, linkKind, removeNode, removeLink,
   equations, systemTex, fmtNum, loopOf, initialModel, VERSION, parseLink, setExpr, linkVocabulary } from "./model.js";
+import { NOMS_FONCTIONS } from "./expr.js";
 import { createCanvas } from "./canvas.js";
 import { drawChart } from "./chart.js";
 import { shareUrl, readHash, latexDocument, download } from "./share.js";
@@ -425,7 +426,8 @@ function bindEditor(panel) {
   const propositions = () => {
     const w = motCourant();
     if (!w) return [];
-    return voc.filter((v) => v.alias.some((x) => x.toLowerCase().startsWith(w.toLowerCase())) && v.nom !== w).slice(0, 6);
+    const fns = w.length >= 2 ? NOMS_FONCTIONS.map((f) => ({ nom: `${f}(`, alias: [f] })) : [];
+    return [...voc, ...fns].filter((v) => v.alias.some((x) => x.toLowerCase().startsWith(w.toLowerCase())) && v.nom !== w).slice(0, 6);
   };
   const montrer = () => {
     const p = propositions();
