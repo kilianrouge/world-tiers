@@ -57,6 +57,6 @@ KaTeX et la police Fira Sans sont chargés depuis jsDelivr.
 ## Terme d'une flèche
 
 Chaque flèche apporte un terme à l'équation différentielle de sa cible (dX/dt = somme des termes).
-On l'écrit au clavier dans le panneau de la flèche (« r R (1 - R/R_max) », « -C », « C/R dR/dt ») ;
+On l'écrit au clavier dans le panneau de la flèche (« r R (1 - R/R_max) », « -C », « R ») ;
 l'autocomplétion propose les briques reliées à la flèche. Opérateurs : + - * / ^ ** . ( ) [ ],
 multiplication implicite (espace), fonctions exp, ln, log10, sqrt, abs, sin, cos, tan, arcsin, arccos, arctan, sinh, cosh, tanh, floor, ceil, min(a, b, …), max(a, b, …), constante pi. La barre devient rouge si le terme est invalide.

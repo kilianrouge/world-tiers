@@ -116,12 +116,11 @@ const name = (m, id) => plainName(getNode(m, id).tex);
 
 /** Le terme proposé à la création d'une flèche (modifiable ensuite). */
 function defaultExpr(m, L) {
-  const A = getNode(m, L.from), B = getNode(m, L.to);
+  const A = getNode(m, L.from);
   const kind = linkKind(m, L);
   if (kind === "boucle") return ""; // il faut un taux : on relie un paramètre à la boucle
-  if (A.kind === "param") return kind === "terme" ? name(m, A.id) : "";
-  if (kind === "terme") return `-${name(m, A.id)}`;
-  return `${name(m, B.id)}/${name(m, A.id)} d${name(m, A.id)}/dt`; // B suit les variations de A
+  if (kind === "terme" && A.kind !== "param") return `-${name(m, A.id)}`; // un prélèvement
+  return name(m, A.id);
 }
 
 export function addLink(m, spec) {

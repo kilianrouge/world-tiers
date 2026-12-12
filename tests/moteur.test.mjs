@@ -13,7 +13,8 @@ const REF = {"s1": {"C": [1.0, 1.0, 1.0], "R": [200.0, 200.0, 200.0]}, "s2": {"C
 const term = (m, from, to) => m.links.find((L) => !L.toLink && L.from === from && L.to === to);
 const BUILD = [
   () => {},
-  (m) => { addNode(m, "R"); addLink(m, { from: "R", to: "C" }); },
+  // C = C_0 R/R_0 du prototype, écrit comme équation différentielle (tapé, jamais proposé)
+  (m) => { addNode(m, "R"); addLink(m, { from: "R", to: "C", expr: "C/R dR/dt" }); },
   (m) => addLink(m, { from: "C", to: "R" }),
   (m) => { addNode(m, "g"); addLink(m, { from: "C", to: "C" }); addLink(m, { from: "g", toLink: loopOf(m, "C").id }); },
   (m) => { addNode(m, "r"); addLink(m, { from: "R", to: "R" }); addLink(m, { from: "r", toLink: loopOf(m, "R").id }); },
@@ -57,7 +58,7 @@ test("l'ordre de construction ne change rien", () => {
   addLink(m, { from: "C", to: "C" });
   addLink(m, { from: "g", toLink: loopOf(m, "C").id });
   addLink(m, { from: "C", to: "R" });
-  addLink(m, { from: "R", to: "C" });
+  addLink(m, { from: "R", to: "C", expr: "C/R dR/dt" });
   check(m, REF.s5, "ordre inversé");
 });
 
@@ -149,7 +150,7 @@ test("brique libre avec indice : pas de double indice", () => {
   const K = addNode(m, null, 0, 0, { nom: "Capital", tex: "K_1", kind: "stock" });
   assert.equal(m.params[K.params.init].tex, "{K_1}_0");
   addLink(m, { from: K.id, to: "C" });
-  assert.deepEqual(equations(m, "C"), ["\\frac{dC}{dt} = \\frac{C}{K_1}\\,\\frac{dK_1}{dt}"]);
+  assert.deepEqual(equations(m, "C"), ["\\frac{dC}{dt} = K_1"]);
 });
 
 test("formes usuelles : cases à remplir", () => {
@@ -207,4 +208,14 @@ test("saisie : min, max, trigonométrie", () => {
   setExpr(m, L, "min(r R, 0)");
   const R = simulate(m).series.R;
   assert.ok(R.at(-1) < R[0]);
+});
+
+test("flèche R → C : terme proposé R ; dérivées jamais proposées", () => {
+  const m = initialModel();
+  addNode(m, "R");
+  const { link } = addLink(m, { from: "R", to: "C" });
+  assert.equal(link.expr, "R");
+  assert.deepEqual(equations(m, "C"), ["\\frac{dC}{dt} = R"]);
+  assert.equal(addLink(m, { from: "C", to: "R" }).link.expr, "-C");
+  assert.ok(linkVocabulary(m, link).filter((v) => !v.cache).every((v) => !v.nom.includes("/dt")));
 });

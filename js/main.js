@@ -381,7 +381,7 @@ function editorHtml(L) {
       <ul class="completion" id="completion" role="listbox" hidden></ul>
     </div>
     <p class="note erreur" id="saisie-note">${esc(err ?? "")}</p>
-    <div class="symboles">${voc.map((v) => `<button type="button" class="puce-sym" data-nom="${esc(v.nom)}">${esc(v.nom)}</button>`).join("")}</div>
+    <div class="symboles">${voc.filter((v) => !v.cache).map((v) => `<button type="button" class="puce-sym" data-nom="${esc(v.nom)}">${esc(v.nom)}</button>`).join("")}</div>
   </section>`;
 }
 
@@ -427,7 +427,7 @@ function bindEditor(panel) {
     const w = motCourant();
     if (!w) return [];
     const fns = w.length >= 2 ? NOMS_FONCTIONS.map((f) => ({ nom: `${f}(`, alias: [f] })) : [];
-    return [...voc, ...fns].filter((v) => v.alias.some((x) => x.toLowerCase().startsWith(w.toLowerCase())) && v.nom !== w).slice(0, 6);
+    return [...voc.filter((v) => !v.cache), ...fns].filter((v) => v.alias.some((x) => x.toLowerCase().startsWith(w.toLowerCase())) && v.nom !== w).slice(0, 6);
   };
   const montrer = () => {
     const p = propositions();

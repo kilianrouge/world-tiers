@@ -27,7 +27,8 @@ export function vocabulary(syms, ders = []) {
     const s = syms.find((x) => x.id === id);
     if (!s) continue;
     const nom = `d${plainName(s.tex)}/dt`;
-    out.push({ nom, alias: [nom, nom.replace(/_/g, "")], tex: `\\frac{d${s.tex}}{dt}`, ref: { der: id } });
+    // dérivées : comprises si on les tape, mais jamais proposées
+    out.push({ nom, alias: [nom, nom.replace(/_/g, "")], tex: `\\frac{d${s.tex}}{dt}`, ref: { der: id }, cache: true });
   }
   return out;
 }
