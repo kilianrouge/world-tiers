@@ -115,13 +115,8 @@ export function checkLink(m, spec) {
 const name = (m, id) => plainName(getNode(m, id).tex);
 
 /** Le terme proposé à la création d'une flèche (modifiable ensuite). */
-function defaultExpr(m, L) {
-  const A = getNode(m, L.from);
-  const kind = linkKind(m, L);
-  if (kind === "boucle") return ""; // il faut un taux : on relie un paramètre à la boucle
-  if (kind === "terme" && A.kind !== "param") return `-${name(m, A.id)}`; // un prélèvement
-  return name(m, A.id);
-}
+// Toute flèche propose d'abord sa source ; l'élève écrit le reste (signe, taux, forme).
+const defaultExpr = (m, L) => name(m, L.from);
 
 export function addLink(m, spec) {
   const err = checkLink(m, spec);
@@ -130,10 +125,11 @@ export function addLink(m, spec) {
   const L = { id, from: spec.from, to: spec.to ?? null, toLink: spec.toLink ?? null, sign: 1, expr: "" };
   m.links.push(L);
   if (L.toLink) {
-    // première brique reliée à une flèche vide : on propose « taux × source »
+    // paramètre relié à une flèche encore à son terme d'origine (la source seule) : « taux × source »
     const T = getLink(m, L.toLink);
-    if (!T.expr.trim() && getNode(m, L.from).kind === "param") {
-      setExpr(m, T, linkKind(m, T) === "boucle" ? `${name(m, L.from)} ${name(m, T.from)}` : name(m, L.from));
+    const src = name(m, T.from), e = T.expr.trim();
+    if (getNode(m, L.from).kind === "param" && (!e || e === src || e === `-${src}`)) {
+      setExpr(m, T, `${e.startsWith("-") ? "-" : ""}${name(m, L.from)} ${src}`);
     }
   } else setExpr(m, L, spec.expr ?? defaultExpr(m, L));
   return { link: L };
@@ -142,10 +138,14 @@ export function addLink(m, spec) {
 // ---------- Termes ----------
 
 /** Le vocabulaire d'une flèche : source, cible, briques reliées ; dérivées des grandeurs qui évoluent. */
+// La cible n'est jamais proposée (comprise si on la tape) ; la source et les briques reliées le sont.
 export function linkVocabulary(m, L) {
-  const ids = [L.from, L.to, ...m.links.filter((M) => M.toLink === L.id).map((M) => M.from)];
+  const ids = [L.from, ...m.links.filter((M) => M.toLink === L.id).map((M) => M.from), L.to];
   const uniq = [...new Set(ids)].map((id) => getNode(m, id)).filter(Boolean);
-  return vocabulary(uniq.map((n) => ({ id: n.id, tex: n.tex })), uniq.filter((n) => n.kind !== "param").map((n) => n.id));
+  const voc = vocabulary(uniq.map((n) => ({ id: n.id, tex: n.tex })), uniq.filter((n) => n.kind !== "param").map((n) => n.id));
+  const cible = L.to !== L.from ? L.to : null;
+  for (const v of voc) if (cible && v.ref.id === cible) v.cache = true;
+  return voc;
 }
 
 /** Analyse le terme d'une flèche : { e } (null si vide) ou { err }. */

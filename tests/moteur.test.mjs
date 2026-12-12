@@ -15,7 +15,7 @@ const BUILD = [
   () => {},
   // C = C_0 R/R_0 du prototype, écrit comme équation différentielle (tapé, jamais proposé)
   (m) => { addNode(m, "R"); addLink(m, { from: "R", to: "C", expr: "C/R dR/dt" }); },
-  (m) => addLink(m, { from: "C", to: "R" }),
+  (m) => addLink(m, { from: "C", to: "R", expr: "-C" }),
   (m) => { addNode(m, "g"); addLink(m, { from: "C", to: "C" }); addLink(m, { from: "g", toLink: loopOf(m, "C").id }); },
   (m) => { addNode(m, "r"); addLink(m, { from: "R", to: "R" }); addLink(m, { from: "r", toLink: loopOf(m, "R").id }); },
   (m) => { addNode(m, "Rmax"); addLink(m, { from: "Rmax", toLink: loopOf(m, "R").id });
@@ -57,7 +57,7 @@ test("l'ordre de construction ne change rien", () => {
   setExpr(m, loopOf(m, "R"), "r*R*(1-R/R_max)");
   addLink(m, { from: "C", to: "C" });
   addLink(m, { from: "g", toLink: loopOf(m, "C").id });
-  addLink(m, { from: "C", to: "R" });
+  addLink(m, { from: "C", to: "R", expr: "-C" });
   addLink(m, { from: "R", to: "C", expr: "C/R dR/dt" });
   check(m, REF.s5, "ordre inversé");
 });
@@ -216,6 +216,17 @@ test("flèche R → C : terme proposé R ; dérivées jamais proposées", () => 
   const { link } = addLink(m, { from: "R", to: "C" });
   assert.equal(link.expr, "R");
   assert.deepEqual(equations(m, "C"), ["\\frac{dC}{dt} = R"]);
-  assert.equal(addLink(m, { from: "C", to: "R" }).link.expr, "-C");
-  assert.ok(linkVocabulary(m, link).filter((v) => !v.cache).every((v) => !v.nom.includes("/dt")));
+  const cr = addLink(m, { from: "C", to: "R" }).link;
+  assert.equal(cr.expr, "C");
+  const visibles = (L) => linkVocabulary(m, L).filter((v) => !v.cache).map((v) => v.nom);
+  assert.deepEqual(visibles(link), ["R"], "ni la cible C ni dR/dt");
+  assert.deepEqual(visibles(cr), ["C"]);
+  // boucle : terme R, puis « r R » quand on relie r
+  addNode(m, "r");
+  const { link: b } = addLink(m, { from: "R", to: "R" });
+  assert.equal(b.expr, "R");
+  assert.deepEqual(visibles(b), ["R"]);
+  addLink(m, { from: "r", toLink: b.id });
+  assert.equal(b.expr, "r R");
+  assert.deepEqual(visibles(b), ["R", "r"]);
 });
