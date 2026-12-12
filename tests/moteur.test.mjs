@@ -2,7 +2,7 @@
 // Valeurs de référence : app_simulation/prototype/sequence.py, C et R à t = 50, 100, 200.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { simulate, equations, addNode, addLink, setForm, loopOf, initialModel,
+import { simulate, equations, addNode, addLink, getNode, loopOf, initialModel,
   removeNode, removeLink } from "../js/model.js";
 
 const REF = {"s1": {"C": [1.0, 1.0, 1.0], "R": [200.0, 200.0, 200.0]}, "s2": {"C": [0.7799005044634323, 0.608485086702957, 0.37101109578259217], "R": [155.98010089268647, 121.6970173405914, 74.20221915651844]}, "s3": {"C": [2.5183815216486733, 0.925508456301064, 0.03494554050872883], "R": [112.38537384170677, 9.215670497516536, 0.01732426680387437]}, "s4": {"C": [30.589876769567027, 124.15428758282464, 0.08714123599918915], "R": [1365.1048132840108, 1236.2555946830928, 0.043200305480359684]}, "s5": {"C": [3.35566265291886, 4.042456637734491, 0.08620257143035115], "R": [149.7499081696452, 40.252412705181655, 0.04273496199916351]}, "s5g0": {"C": [0.9100654977792079, 0.901542732356681, 0.9005630836370411], "R": [182.01309955584156, 180.3085464713362, 180.1126167274082]}, "s6": {"C": [2.1644100230249963, 2.7691817543550123, 2.615351686511945], "R": [163.8476232388471, 132.8263808341892, 105.65131706858766]}};
@@ -64,9 +64,9 @@ test("équations : sans boucle, C_0 ; boucle seule, dC/dt = gC", () => {
 test("équations", () => {
   const m = scenario(6);
   assert.deepEqual(equations(m, "C"), [
-    "C = \\bar{C}\\,\\frac{R}{R_0}",
-    "\\frac{d\\bar{C}}{dt} = g\\,\\bar{C}\\,\\left(1-\\frac{\\bar{C}}{C_{max}}\\right),\\quad \\bar{C}(0) = C_0",
+    "C = \\frac{C_0\\,e^{g\\,t}}{1+\\frac{C_0}{C_{max}}\\left(e^{g\\,t}-1\\right)}\\,\\frac{R}{R_0}",
   ]);
+  assert.deepEqual(equations(scenario(3), "C"), ["C = C_0\\,e^{g\\,t}\\,\\frac{R}{R_0}"]);
   assert.deepEqual(equations(m, "R"), ["\\frac{dR}{dt} = r\\,R\\,\\left(1-\\frac{R}{R_{max}}\\right) - C"]);
 });
 
@@ -91,12 +91,21 @@ test("supprimer R retire toutes ses flèches", () => {
   simulate(m);
 });
 
-test("puissance avec α = 1 = proportionnelle", () => {
+test("exposant α = 1 : rien ne change ; seuil k : flèche saturante", () => {
   const m = scenario(3);
   const L = m.links.find((L) => L.from === "R" && L.to === "C");
-  setForm(m, L, "puissance");
-  m.params[L.params.alpha].value = 1;
-  check(m, REF.s3, "puissance α = 1");
+  addNode(m, "alpha");
+  assert.ok(!addLink(m, { from: "alpha", toLink: L.id }).err);
+  m.params[getNode(m, "alpha").params.valeur].value = 1;
+  check(m, REF.s3, "exposant α = 1");
+  assert.deepEqual(equations(m, "C"), ["C = C_0\\,e^{g\\,t}\\,\\left(\\frac{R}{R_0}\\right)^{\\alpha}"]);
+  addNode(m, "k");
+  assert.ok(!addLink(m, { from: "k", toLink: L.id }).err);
+  const lr = m.links.find((x) => x.from === "C" && x.to === "R");
+  assert.ok(addLink(m, { from: "k", toLink: lr.id }).err, "k ne se pose pas sur un terme de stock");
+  const r = simulate(m);
+  assert.ok(r.series.C.every(Number.isFinite));
+  assert.match(equations(m, "C")[0], /\(1\+k\)/);
 });
 
 test("brique libre : un stock de pollution alimenté par C", () => {

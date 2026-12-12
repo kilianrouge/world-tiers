@@ -81,6 +81,8 @@ export function createCanvas(svg, cb) {
   let model = null, sel = null, kinds = {};
   let view = { x: -400, y: -300, w: 800, h: 600 };
   let userView = false;
+  let fitted = false;
+  let lastW = 0, lastH = 0;
   let geom = {};
   let press = null;
   let tool = "select";
@@ -228,7 +230,8 @@ export function createCanvas(svg, cb) {
       const name = el("text", { x: 0, y: below + 20, "text-anchor": "middle", class: "nom" }, g);
       name.textContent = n.nom;
     }
-    if (!userView) fit();
+    // La vue ne bouge jamais d'elle-même : seulement au premier affichage et sur « recentrer ».
+    if (!fitted) { fitted = true; fit(); }
   }
 
   // ----- tests de position -----
@@ -371,26 +374,58 @@ export function createCanvas(svg, cb) {
     applyView();
   }
 
-  new ResizeObserver(() => { if (!userView && model) fit(); }).observe(svg);
+  // Redimensionnement : on garde l'échelle et le centre (rien ne saute).
+  new ResizeObserver(() => {
+    const r = svg.getBoundingClientRect();
+    if (!r.width || !r.height) return;
+    if (!fitted || !lastW) { lastW = r.width; lastH = r.height; if (model) { fitted = true; fit(); } return; }
+    const s = view.w / lastW, cx = view.x + view.w / 2, cy = view.y + view.h / 2;
+    view = { w: r.width * s, h: r.height * s, x: cx - (r.width * s) / 2, y: cy - (r.height * s) / 2 };
+    lastW = r.width; lastH = r.height;
+    applyView();
+  }).observe(svg);
+
+  // Zone visible, en unités du schéma, hors barres et panneaux.
+  function visible(mx = 0, my = 0) {
+    const r = svg.getBoundingClientRect();
+    const s = view.w / (r.width || 1);
+    const ins = cb.insets?.() ?? { top: 0, right: 0, bottom: 0, left: 0 };
+    const v = { x0: view.x + (ins.left + mx) * s, x1: view.x + (r.width - ins.right - mx) * s,
+      y0: view.y + (ins.top + my) * s, y1: view.y + (r.height - ins.bottom - my) * s };
+    if (v.x0 > v.x1) v.x0 = v.x1 = (v.x0 + v.x1) / 2;
+    if (v.y0 > v.y1) v.y0 = v.y1 = (v.y0 + v.y1) / 2;
+    return v;
+  }
 
   return {
     render,
     recenter() { userView = false; fit(); },
     /** Recadre seulement si l'utilisateur n'a pas déplacé la vue. */
-    ajuster() { if (!userView) fit(); },
+    ajuster() {
+      if (!model) return;
+      const v = visible(10, 10);
+      if (model.nodes.some((n) => n.x < v.x0 || n.x > v.x1 || n.y < v.y0 || n.y > v.y1)) fit();
+    },
     zoom(k) { zoomAt([view.x + view.w / 2, view.y + view.h / 2], k); },
     setTool(t) { tool = t; svg.dataset.outil = t; },
-    /** Un point libre près du centre de la zone visible. */
+    /** Un point libre, dans la zone visible : près de pref si possible, à l'écart des briques et des flèches. */
     freeSpot(pref) {
-      const r = svg.getBoundingClientRect(), s = scale();
-      const ins = cb.insets?.() ?? { top: 0, right: 0, bottom: 0, left: 0 };
-      let [x, y] = pref ?? [view.x + (ins.left + (r.width - ins.left - ins.right) / 2) * s,
-        view.y + (ins.top + (r.height - ins.top - ins.bottom) / 2) * s];
-      for (let k = 0; k < 24 && model.nodes.some((n) => Math.abs(n.x - x) < 130 && Math.abs(n.y - y) < 100); k++) {
-        const a = k * 2.4, d = 60 + 18 * k;
-        x += Math.cos(a) * d; y += Math.sin(a) * d * 0.7;
+      const v = visible(80, 60);
+      const center = [(v.x0 + v.x1) / 2, (v.y0 + v.y1) / 2];
+      const clamp = (p) => [Math.min(Math.max(p[0], v.x0), v.x1), Math.min(Math.max(p[1], v.y0), v.y1)];
+      const start = pref ? clamp(pref) : center;
+      const inside = (p) => p[0] >= v.x0 && p[0] <= v.x1 && p[1] >= v.y0 && p[1] <= v.y1;
+      const free = (p) => !model.nodes.some((n) => Math.abs(n.x - p[0]) < 150 && Math.abs(n.y - p[1]) < 115)
+        && !model.links.some((L) => geom[L.id] && distToPolyline(p, geom[L.id].pts) < 55);
+      for (let rad = 0; rad <= 900; rad += 30) {
+        const steps = rad ? Math.ceil((2 * Math.PI * rad) / 45) : 1;
+        for (let k = 0; k < steps; k++) {
+          const a = (k / steps) * 2 * Math.PI;
+          const p = [start[0] + rad * Math.cos(a), start[1] + rad * 0.75 * Math.sin(a)];
+          if (inside(p) && free(p)) return [Math.round(p[0]), Math.round(p[1])];
+        }
       }
-      return [Math.round(x), Math.round(y)];
+      return start.map(Math.round);
     },
   };
 }

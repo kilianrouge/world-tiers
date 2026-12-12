@@ -40,6 +40,9 @@ export const FORMES = {
       label: "Diviseur", aide: "La flèche est divisée par la variable.",
       f: (X, P) => 1 / P,
     },
+    // Briques qui changent la forme d'une flèche vers une variable (x = source / valeur initiale).
+    exposant: { label: "Exposant", forme: true, f: (x, a) => Math.pow(x, a) },
+    saturation: { label: "Saturation", forme: true, f: (x, k) => (x * (1 + k)) / (x + k) },
   },
 };
 
@@ -140,6 +143,8 @@ export function checkLink(m, spec) {
     if (!T) return "Flèche introuvable.";
     if (T.toLink) return "On ne peut pas moduler une flèche qui en module déjà une autre.";
     if (A.kind !== "param") return "Seul un paramètre peut moduler une flèche (pour l'instant).";
+    const role = A.lib ? LIB[A.lib]?.role : null;
+    if (role && linkKind(m, T) !== "facteur") return `${A.nom} se pose sur une flèche qui arrive à une variable.`;
     if (m.links.some((L) => L.from === A.id && L.toLink === T.id)) return "Cette flèche existe déjà.";
     return null;
   }
@@ -170,7 +175,8 @@ export function addLink(m, spec) {
     L.form = spec.form ?? "proportionnel";
   } else {
     const T = getLink(m, L.toLink);
-    L.form = spec.form ?? (linkKind(m, T) === "boucle" ? "logistique" : "diviseur");
+    const role = getNode(m, L.from).lib ? LIB[getNode(m, L.from).lib]?.role : null;
+    L.form = role ?? (linkKind(m, T) === "boucle" ? "logistique" : "diviseur");
   }
   setFormParams(m, L);
   return { link: L };
@@ -242,7 +248,7 @@ export function compile(m) {
   const fparams = (L) => Object.fromEntries(Object.entries(L.params).map(([k, pid]) => [k, pv(pid)]));
   const modFactor = (L, X, val) => {
     let f = 1;
-    for (const M of mods(L.id)) f *= FORMES.modulation[M.form].f(X, val[M.from]);
+    for (const M of mods(L.id)) if (!FORMES.modulation[M.form].forme) f *= FORMES.modulation[M.form].f(X, val[M.from]);
     return f;
   };
 
@@ -255,7 +261,12 @@ export function compile(m) {
       let x = base[id];
       for (const L of incoming(id)) {
         const src = Math.max(0, val[L.from]);
-        x *= FORMES.facteur[L.form].f(src / ref0(L.from), fparams(L)) * modFactor(L, src, val);
+        let r = FORMES.facteur[L.form].f(src / ref0(L.from), fparams(L));
+        for (const form of ["exposant", "saturation"]) {
+          const M = mods(L.id).find((M) => M.form === form);
+          if (M) r = FORMES.modulation[form].f(r, val[M.from]);
+        }
+        x *= r * modFactor(L, src, val);
       }
       val[id] = x;
     }
@@ -335,6 +346,7 @@ function texHelpers(m) {
     const num = [], den = [];
     for (const M of m.links.filter((M) => M.toLink === L.id)) {
       const P = valTex(M.from);
+      if (FORMES.modulation[M.form].forme) continue;
       if (M.form === "logistique") num.push(`\\left(1-\\frac{${X}}{${P}}\\right)`);
       else den.push(P);
     }
@@ -352,6 +364,10 @@ function texHelpers(m) {
       const k = ptex(L.params.k);
       f = `\\frac{(1+${k})\\,${r}}{${k}+${r}}`;
     }
+    const shaper = (form) => m.links.find((M) => M.toLink === L.id && M.form === form);
+    const e = shaper("exposant"), s = shaper("saturation");
+    if (e) f = `\\left(${f}\\right)^{${valTex(e.from)}}`;
+    if (s) { const k = valTex(s.from); f = `\\frac{(1+${k})\\,${f}}{${k}+${f}}`; }
     const { num, den } = modsTex(L, valTex(L.from));
     return { parts: [f, ...num], den };
   };
@@ -399,12 +415,32 @@ export function equations(m, id) {
     const { num, den: d2 } = H.modsTex(loop, n.tex);
     return [`\\frac{d${n.tex}}{dt} = ${H.product([H.ptex(loop.params.taux), n.tex, ...num], d2)}`];
   }
+  if (loop) {
+    // C a d'autres facteurs : on écrit la croissance de sa base sous forme explicite
+    // (C_0 e^{gt}, ou la solution logistique avec un plafond), sans variable intermédiaire.
+    const G = growthTex(m, H, n, loop);
+    if (G) return [`${n.tex} = ${H.product([G, ...parts.slice(1)], den)}`];
+  }
   const lines = [`${n.tex} = ${H.product(parts, den)}`];
   if (loop) {
     const { num, den: d2 } = H.modsTex(loop, B);
     lines.push(`\\frac{d${B}}{dt} = ${H.product([H.ptex(loop.params.taux), B, ...num], d2)},\\quad ${B}(0) = ${H.baseTex(n)}`);
   }
   return lines;
+}
+
+/** Base d'une variable qui croît : forme explicite si elle existe, sinon null. */
+function growthTex(m, H, n, loop) {
+  const C0 = H.baseTex(n), g = H.ptex(loop.params.taux);
+  const mods = m.links.filter((M) => M.toLink === loop.id);
+  const logi = mods.filter((M) => M.form === "logistique");
+  const divs = mods.filter((M) => M.form === "diviseur").map((M) => H.valTex(M.from));
+  if (logi.length > 1 || mods.length !== logi.length + divs.length) return null;
+  const rate = divs.length ? `\\frac{${g}\\,t}{${divs.join("\\,")}}` : `${g}\\,t`;
+  const E = `e^{${rate}}`;
+  if (!logi.length) return `${C0}\\,${E}`;
+  const P = H.valTex(logi[0].from);
+  return `\\frac{${C0}\\,${E}}{1+\\frac{${C0}}{${P}}\\left(${E}-1\\right)}`;
 }
 
 /** Le système complet, pour l'export. */
