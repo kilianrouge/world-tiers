@@ -129,7 +129,7 @@ function setMode(mode) {
 
 const CONSIGNES = {
   select: "",
-  link: "Tirez d'une brique à une autre · revenez dessus : boucle · lâchez sur une flèche : modulation",
+  link: "Tirez d'une brique à une autre · revenez dessus : boucle · d'un paramètre vers une boucle : plafond",
 };
 let consigneTimer = null;
 function setTool(t) {
@@ -182,7 +182,19 @@ const cv = createCanvas($("#canvas"), {
 
 // ---------- ajout d'une brique ----------
 
-const normTex = (s) => s.trim().replace(/\s+/g, "").replace(/_([A-Za-z0-9]{2,})$/, "_{$1}");
+// Symbole saisi → LaTeX : « Pop » → \mathit{Pop}, « η » → \eta, « R_min » → R_{min}.
+const GREC = { α: "alpha", β: "beta", γ: "gamma", δ: "delta", ε: "epsilon", η: "eta", θ: "theta", κ: "kappa",
+  λ: "lambda", μ: "mu", π: "pi", ρ: "rho", σ: "sigma", τ: "tau", φ: "phi", χ: "chi", ψ: "psi", ω: "omega",
+  Δ: "Delta", Γ: "Gamma", Λ: "Lambda", Π: "Pi", Σ: "Sigma", Φ: "Phi", Ω: "Omega" };
+function normTex(s) {
+  s = s.trim().replace(/\s+/g, "").replace(/[αβγδεηθκλμπρσταφχψωΔΓΛΠΣΦΩ]/g, (c) => `\\${GREC[c]} `).trim();
+  const i = s.indexOf("_");
+  let main = i < 0 ? s : s.slice(0, i), sub = i < 0 ? "" : s.slice(i + 1).replace(/^\{(.*)\}$/, "$1");
+  main = main.replace(/\s+$/, "");
+  if (/^[A-Za-z][A-Za-z0-9]+$/.test(main)) main = `\\mathit{${main}}`;
+  if (sub) sub = sub.length > 1 ? `_{${sub}}` : `_${sub}`;
+  return main + sub;
+}
 const sameTex = (a, b) => normTex(a).replace(/[{}]/g, "") === normTex(b).replace(/[{}]/g, "");
 function libMatch(nom, t) {
   return Object.keys(LIB).find((k) => !getNode(S.m, k) &&
@@ -214,7 +226,7 @@ function openAddDialog(at = null) {
     <div class="champs">
       <label class="champ"><span class="etiquette">Nom</span><input name="nom" required value="${esc(first?.nom ?? "")}" placeholder="ex. Pollution"></label>
       <label class="champ champ-sym"><span class="etiquette">Symbole</span>
-        <span class="sym-saisie"><input name="tex" required value="${esc(first?.tex ?? "")}" placeholder="ex. P" spellcheck="false"><span class="apercu" aria-hidden="true"></span></span></label>
+        <span class="sym-saisie"><input name="tex" required value="${esc(first?.tex ?? "")}" placeholder="ex. P, Pop, η" spellcheck="false"><span class="apercu" aria-hidden="true"></span></span></label>
     </div>
     <fieldset class="types"><legend class="etiquette">Type</legend>
       ${Object.entries(TYPES).map(([k, T]) => `<label class="type-carte">
@@ -257,8 +269,8 @@ function openAddDialog(at = null) {
     const fail = (msg) => { note.textContent = msg; note.classList.add("erreur"); };
     if (!n) return fail("Donnez un nom à la brique.");
     if (!t) return fail("Donnez-lui un symbole.");
-    if (!/^(\\[a-zA-Z]+|[A-Za-z])(_(\{[A-Za-z0-9]+\}|[A-Za-z0-9]))?$/.test(t))
-      return fail("Symbole : une lettre (ou \\alpha…), suivie si besoin d'un indice, ex. P ou E_{p}.");
+    if (!/^(\\[a-zA-Z]+|\\mathit\{[A-Za-z0-9]+\}|[A-Za-z])(_(\{[A-Za-z0-9,]+\}|[A-Za-z0-9]))?$/.test(t))
+      return fail("Symbole : des lettres et des chiffres, éventuellement un indice : P, Pop, CO2, E_p, η.");
     if (S.m.nodes.some((x) => sameTex(x.tex, t))) return fail("Ce symbole est déjà utilisé.");
     const k = libMatch(n, t);
     placeNode(k, k ? null : { nom: n, tex: t, kind: form.elements.kind.value }, at);
@@ -327,34 +339,6 @@ function headerHtml(titre, sous) {
   </header>`;
 }
 
-// Petite courbe de réponse d'une flèche vers une variable : effet en fonction de source / valeur initiale.
-function responseSvg(L) {
-  const val = (id) => S.m.params[getNode(S.m, id).params.valeur].value;
-  const mods = S.m.links.filter((M) => M.toLink === L.id);
-  const e = mods.find((M) => M.form === "exposant"), s = mods.find((M) => M.form === "saturation");
-  const f = (x) => {
-    let r = x;
-    if (e) r = FORMES.modulation.exposant.f(r, val(e.from));
-    if (s) r = FORMES.modulation.saturation.f(r, val(s.from));
-    return r;
-  };
-  const W = 300, H = 130, ml = 30, mb = 24, mt = 8, mr = 8;
-  const xs = Array.from({ length: 81 }, (_, i) => (i / 80) * 2);
-  const ys = xs.map(f);
-  const yMax = Math.max(2, Math.ceil(Math.max(...ys.filter(Number.isFinite))));
-  const X = (x) => ml + (x / 2) * (W - ml - mr), Y = (y) => mt + (1 - Math.min(y, yMax) / yMax) * (H - mt - mb);
-  const d = (arr) => arr.map((y, i) => `${i ? "L" : "M"}${X(xs[i]).toFixed(1)},${Y(y).toFixed(1)}`).join("");
-  const A = getNode(S.m, L.from), B = getNode(S.m, L.to);
-  let g = "";
-  for (const v of [0, yMax / 2, yMax]) g += `<line class="grid" x1="${ml}" x2="${W - mr}" y1="${Y(v)}" y2="${Y(v)}"/><text class="tick" x="${ml - 6}" y="${Y(v) + 4}" text-anchor="end">${fmtNum(v)}</text>`;
-  for (const v of [0, 1, 2]) g += `<text class="tick" x="${X(v)}" y="${H - 8}" text-anchor="middle">${v}</text>`;
-  return `<figure class="reponse">
-    <svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Forme de la flèche">${g}
-      <path class="ghost" d="${d(xs)}"/><path class="serie" d="${d(ys)}"/></svg>
-    <figcaption>effet sur ${tex(B.tex)} selon ${tex(`${A.tex}/${A.tex}_0`)} <span class="tiret"></span> proportionnelle</figcaption>
-  </figure>`;
-}
-
 function panelHtml() {
   if (S.err) return `<p class="note erreur">${S.err}</p>`;
   if (S.sel.type === "node") {
@@ -372,15 +356,9 @@ function panelHtml() {
     : `${tex(A.tex)} → ${tex(B.tex)}`;
   let h = headerHtml(titre, KINDS[kind]);
   if (kind === "facteur") {
-    const shapers = S.m.links.filter((M) => M.toLink === L.id && FORMES.modulation[M.form].forme)
-      .map((M) => tex(getNode(S.m, M.from).tex));
-    const note = shapers.length
-      ? `Forme changée par ${shapers.join(" et ")}. Supprimez cette brique pour revenir à une flèche proportionnelle.`
-      : `Proportionnelle. Pour changer sa forme, posez sur cette flèche un seuil de saturation ${tex("k")} ou un exposant ${tex("\\alpha")} (bouton +).`;
-    h += section("Forme", responseSvg(L) + `<p class="note">${note}</p>`);
+    h += `<p class="note">Proportionnelle : si ${tex(A.tex)} double, ${tex(B.tex)} double.</p>`;
   }
   if (kind === "modulation") {
-    const T = getLink(S.m, L.toLink);
     const P = tex(getNode(S.m, L.from).tex);
     const aide = {
       logistique: `Plafond : la croissance ralentit puis s'arrête quand on approche de ${P}.`,
@@ -389,7 +367,9 @@ function panelHtml() {
       saturation: `La flèche sature : son effet plafonne quand la source est abondante.`,
     }[L.form];
     h += `<p class="note">${aide}</p>`;
-    if (linkKind(S.m, T) === "facteur") h += section("Forme de la flèche", responseSvg(T));
+  }
+  if (kind === "boucle" && !S.m.links.some((M) => M.toLink === L.id)) {
+    h += `<p class="note">Croissance sans limite. Pour la plafonner, posez un paramètre (un maximum) sur cette boucle.</p>`;
   }
   if (kind === "terme") {
     h += section("Signe", `<div class="segments" role="radiogroup">

@@ -91,21 +91,18 @@ test("supprimer R retire toutes ses flèches", () => {
   simulate(m);
 });
 
-test("exposant α = 1 : rien ne change ; seuil k : flèche saturante", () => {
-  const m = scenario(3);
-  const L = m.links.find((L) => L.from === "R" && L.to === "C");
-  addNode(m, "alpha");
-  assert.ok(!addLink(m, { from: "alpha", toLink: L.id }).err);
-  m.params[getNode(m, "alpha").params.valeur].value = 1;
-  check(m, REF.s3, "exposant α = 1");
-  assert.deepEqual(equations(m, "C"), ["C = C_0\\,e^{g\\,t}\\,\\left(\\frac{R}{R_0}\\right)^{\\alpha}"]);
-  addNode(m, "k");
-  assert.ok(!addLink(m, { from: "k", toLink: L.id }).err);
-  const lr = m.links.find((x) => x.from === "C" && x.to === "R");
-  assert.ok(addLink(m, { from: "k", toLink: lr.id }).err, "k ne se pose pas sur un terme de stock");
-  const r = simulate(m);
-  assert.ok(r.series.C.every(Number.isFinite));
-  assert.match(equations(m, "C")[0], /\(1\+k\)/);
+test("un paramètre ne se pose que sur une boucle", () => {
+  const m = scenario(4);
+  addNode(m, "Cmax");
+  const rc = m.links.find((L) => L.from === "R" && L.to === "C");
+  assert.ok(addLink(m, { from: "Cmax", toLink: rc.id }).err, "pas sur une flèche R → C");
+  assert.ok(!addLink(m, { from: "Cmax", toLink: loopOf(m, "C").id }).err, "sur la boucle de C");
+});
+
+test("C_max sur la boucle de C : plateau de C non nul", () => {
+  const m = scenario(6);
+  const C = simulate(m).series.C;
+  assert.ok(C.at(-1) > 2 && Math.abs(C.at(-1) - C.at(-41)) < 0.05, `C(200) = ${C.at(-1)}`);
 });
 
 test("brique libre : un stock de pollution alimenté par C", () => {
@@ -121,4 +118,12 @@ test("brique libre : un stock de pollution alimenté par C", () => {
   assert.deepEqual(equations(m, "P"), ["\\frac{dP}{dt} = C + r_{P}\\,P"]);
   const P2 = addNode(m, null, 0, 0, { nom: "Autre", tex: "P", kind: "param" });
   assert.equal(P2.id, "P2");
+});
+
+test("brique libre avec indice : pas de double indice", () => {
+  const m = initialModel();
+  const K = addNode(m, null, 0, 0, { nom: "Capital", tex: "K_1", kind: "stock" });
+  assert.equal(m.params[K.params.init].tex, "{K_1}_0");
+  addLink(m, { from: K.id, to: "C" });
+  assert.deepEqual(equations(m, "C"), ["C = C_0\\,\\frac{K_1}{{K_1}_0}"]);
 });

@@ -29,16 +29,4 @@ export const LIB = {
     pos: [210, -210],
     valeur: { tex: "C_{max}", label: "Besoins maximaux", value: 5, min: 0.5, max: 20, step: 0.1 },
   },
-  k: {
-    kind: "param", tex: "k", nom: "Seuil de saturation", role: "saturation",
-    desc: "Posé sur une flèche vers une variable, il la rend saturante : l'effet plafonne quand la source est abondante.",
-    pos: [0, -240],
-    valeur: { tex: "k", label: "Seuil de saturation", value: 0.3, min: 0.02, max: 2, step: 0.01 },
-  },
-  alpha: {
-    kind: "param", tex: "\\alpha", nom: "Exposant", role: "exposant",
-    desc: "Posé sur une flèche vers une variable, il la rend plus (α > 1) ou moins (α < 1) que proportionnelle.",
-    pos: [0, 240],
-    valeur: { tex: "\\alpha", label: "Exposant", value: 2, min: 0, max: 4, step: 0.05 },
-  },
 };

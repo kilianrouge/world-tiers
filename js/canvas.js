@@ -67,8 +67,10 @@ function symbol(parent, tex, y, size) {
   const i = raw.indexOf("_");
   const main = i < 0 ? raw : raw.slice(0, i), sub = i < 0 ? "" : raw.slice(i + 1);
   const greek = { alpha: "α", beta: "β", gamma: "γ", delta: "δ", eta: "η", kappa: "κ", lambda: "λ", mu: "μ",
-    pi: "π", rho: "ρ", sigma: "σ", tau: "τ", phi: "φ", theta: "θ", epsilon: "ε", omega: "ω" };
-  const clean = (s) => s.replace(/\\([a-zA-Z]+)/g, (_, g) => greek[g] ?? g).replace(/[{}]/g, "");
+    pi: "π", rho: "ρ", sigma: "σ", tau: "τ", phi: "φ", theta: "θ", epsilon: "ε", omega: "ω",
+    chi: "χ", psi: "ψ", Delta: "Δ", Gamma: "Γ", Lambda: "Λ", Pi: "Π", Sigma: "Σ", Phi: "Φ", Omega: "Ω" };
+  const clean = (s) => s.replace(/\\(mathit|mathrm|text)\{([^}]*)\}/g, "$2")
+    .replace(/\\([a-zA-Z]+)\s*/g, (_, g) => greek[g] ?? g).replace(/[{}]/g, "");
   el("tspan", {}, t).textContent = clean(main);
   if (sub) {
     const s = el("tspan", { class: "sub", dy: size * 0.22, "font-size": size * 0.6 }, t);

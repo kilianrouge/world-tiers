@@ -65,12 +65,13 @@ function mkParam(m, id, tpl) {
 
 /** Le gabarit d'une brique hors bibliothèque : plages génériques, à ajuster aux curseurs. */
 export function customTemplate({ nom, tex, kind }) {
+  const z = tex.includes("_") ? `{${tex}}_0` : `${tex}_0`; // pas de double indice : {K_1}_0
   const t = { kind, tex, nom, sujet: nom.toLowerCase(), desc: "Brique créée par vous.", pos: null };
   if (kind === "var") {
-    t.base = { tex: `${tex}_0`, label: `${nom} initial(e)`, value: 1, min: 0, max: 10, step: 0.05 };
+    t.base = { tex: z, label: `${nom} initial(e)`, value: 1, min: 0, max: 10, step: 0.05 };
     t.boucle = { tex: `g_{${tex}}`, label: `Croissance de ${nom.toLowerCase()}`, value: 0.02, min: -0.1, max: 0.1, step: 0.001, pct: true };
   } else if (kind === "stock") {
-    t.init = { tex: `${tex}_0`, label: `${nom} initial(e)`, value: 100, min: 0, max: 1000, step: 5 };
+    t.init = { tex: z, label: `${nom} initial(e)`, value: 100, min: 0, max: 1000, step: 5 };
     t.boucle = { tex: `r_{${tex}}`, label: `Taux de croissance de ${nom.toLowerCase()}`, value: 0.03, min: -0.1, max: 0.15, step: 0.001, pct: true };
   } else {
     t.valeur = { tex, label: nom, value: 1, min: 0, max: 10, step: 0.05 };
@@ -84,7 +85,7 @@ export function addNode(m, key, x, y, custom = null) {
   if (!L) return null;
   let id = key;
   if (custom) {
-    const root = (custom.tex.replace(/[^A-Za-z0-9]/g, "") || "X").slice(0, 12);
+    const root = (custom.tex.replace(/\\(mathit|mathrm|text)/g, "").replace(/[^A-Za-z0-9]/g, "") || "X").slice(0, 12);
     id = root;
     for (let k = 2; getNode(m, id) || LIB[id]; k++) id = `${root}${k}`;
   } else if (getNode(m, key)) return null;
@@ -142,9 +143,8 @@ export function checkLink(m, spec) {
     const T = getLink(m, spec.toLink);
     if (!T) return "Flèche introuvable.";
     if (T.toLink) return "On ne peut pas moduler une flèche qui en module déjà une autre.";
-    if (A.kind !== "param") return "Seul un paramètre peut moduler une flèche (pour l'instant).";
-    const role = A.lib ? LIB[A.lib]?.role : null;
-    if (role && linkKind(m, T) !== "facteur") return `${A.nom} se pose sur une flèche qui arrive à une variable.`;
+    if (A.kind !== "param") return "Seul un paramètre peut se poser sur une flèche.";
+    if (linkKind(m, T) !== "boucle") return "Un paramètre se pose sur une boucle, pour plafonner la croissance.";
     if (m.links.some((L) => L.from === A.id && L.toLink === T.id)) return "Cette flèche existe déjà.";
     return null;
   }
