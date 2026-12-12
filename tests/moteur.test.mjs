@@ -247,3 +247,13 @@ test("valeurs initiales : R_0 se tape et se propose", () => {
   const C = simulate(m).series.C;
   assert.ok(Math.abs(C[2] - (1 + 0.03 * 1)) < 1e-3, `C(1) = ${C[2]}`); // R reste à R_0 : +g C_0 par an
 });
+
+test("modèle simple écrit en termes : g C et -C^2/R (C suit R), proche du prototype", () => {
+  const m = initialModel(); addNode(m, "R"); addNode(m, "g");
+  setExpr(m, addLink(m, { from: "C", to: "R" }).link, "-C");
+  addLink(m, { from: "C", to: "C" }); addLink(m, { from: "g", toLink: loopOf(m, "C").id });
+  setExpr(m, addLink(m, { from: "R", to: "C" }).link, "-C^2/R");
+  assert.deepEqual(equations(m, "C"), ["\\frac{dC}{dt} = g\\,C - \\frac{{C}^{2}}{R}"]);
+  const C = simulate(m).series.C;
+  assert.ok(Math.abs(C[100] - REF.s3.C[0]) < 0.02 && Math.abs(C[200] - REF.s3.C[1]) < 0.03);
+});

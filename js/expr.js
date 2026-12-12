@@ -205,6 +205,7 @@ export function toTex(e) {
     case "div":
       // « r R (…) ?/(? + ?) » se lit r R (…) · ?/(? + ?) : la fraction ne prend que le dernier facteur
       if (e.a.t === "mul" && e.a.imp) return `${toTex(e.a.a)}\\,\\frac{${toTex(strip(e.a.b))}}{${toTex(strip(e.b))}}`;
+      if (strip(e.a).t === "neg") return `-\\frac{${toTex(strip(strip(e.a).a))}}{${toTex(strip(e.b))}}`; // −C²/R, pas (−C²)/R
       return `\\frac{${toTex(strip(e.a))}}{${toTex(strip(e.b))}}`;
     case "pow": return `{${toTex(e.a)}}^{${toTex(strip(e.b))}}`;
     case "mul": {
