@@ -43,6 +43,23 @@ function sansProgres(m) {
   return lire(c, simulate(c));
 }
 
+/**
+ * La ressource se reconstitue-t-elle seule ? Le même modèle, sans consommation (C₀ = 0) et avec une
+ * ressource entamée (un dixième de R₀) : R doit remonter et se stabiliser. L'élève n'a donc pas besoin
+ * de régler lui-même C₀ et R₀ pour franchir l'étape (il peut le faire pour voir la courbe).
+ */
+function seRegenere(m) {
+  const c = JSON.parse(JSON.stringify(m));
+  const C = c.nodes.find((n) => n.lib === "C"), R = c.nodes.find((n) => n.lib === "R");
+  if (!C || !R) return false;
+  const pc = c.params[C.params.base], pr = c.params[R.params.init];
+  if (!pc || !pr) return false;
+  pc.value = 0;
+  pr.value = pr.value / 10;
+  const r = simulate(c).series[R.id];
+  return r[0] > 0 && fin(r) > 1.5 * r[0] && stable(r) && Number.isFinite(fin(r));
+}
+
 // Une étape = un comportement à obtenir (titre, detail, silhouette), jamais l'équation à écrire.
 // indice : le geste à essayer, montré seulement si l'enseignant a activé les indices (admin.html).
 // ensuite : la question qui mène à l'étape suivante.
@@ -82,12 +99,11 @@ export const MISSIONS = [
   {
     id: "renouvelable",
     titre: "Rendre la ressource renouvelable",
-    detail: "Sans consommation (C₀ = 0), une ressource réduite (R₀ = 100) se reconstitue jusqu'à un niveau maximal.",
-    indice: "Réglez C₀ et R₀ dans les paramètres, tracez une boucle sur R. Un nom nouveau tapé dans l'équation, comme R_max, devient un paramètre.",
+    detail: "Sans consommation, une ressource entamée se reconstitue d'elle-même jusqu'à un niveau maximal. Pour le voir : C₀ = 0 et R₀ = 100.",
+    indice: "Tracez une boucle sur R et écrivez sa régénération, qui ralentit près d'un maximum. Un nom nouveau tapé dans l'équation, comme R_max, devient un paramètre.",
     forme: "logistique",
     ensuite: "Remettez de la consommation : une ressource intacte part de son niveau maximal.",
-    test: ({ C, R, boucle }) =>
-      !!R && !!C && C[0] === 0 && boucle("R") && fin(R) > 1.5 * R[0] && stable(R),
+    test: ({ m, C, R, boucle }) => !!R && !!C && boucle("R") && seRegenere(m),
   },
   {
     id: "stabiliser",

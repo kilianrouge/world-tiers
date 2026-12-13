@@ -22,7 +22,7 @@ export function lireAides(search) {
   return Object.fromEntries(AIDES.map((a) => [a.id, actives ? actives.has(a.id) : a.defaut]));
 }
 
-/** Le lien élève sans salle : mode imposé (ou au choix), étape de départ, aides actives, relais Albert, étapes masquées. */
+/** Le lien élève sans serveur : mode imposé (ou au choix), étape de départ, aides actives, relais Albert, étapes masquées. */
 export function lienEleve(base, { mode = null, etape = 1, aides = {}, albert = "", masquees = [] } = {}) {
   const p = new URLSearchParams();
   if (MODES[mode]) p.set("mode", mode);

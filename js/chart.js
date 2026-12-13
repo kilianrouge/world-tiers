@@ -31,29 +31,42 @@ export function headline(sujet, t, y) {
   return settled ? `${nom} baisse puis se stabilise vers ${fmtNum(yN)}` : `${nom} décroît jusqu'à ${fmtNum(yN)} en 200 ans`;
 }
 
+// L'ancienne courbe (fantôme) élargit l'échelle au plus d'une fois l'étendue de la courbe actuelle
+// (d'une décade en échelle log) : la courbe actuelle garde au moins la moitié de la hauteur, et le
+// fantôme qui dépasse est coupé au bord du graphe.
+export function echelle(y, ghost, log = false) {
+  const finis = (a) => Array.from(a ?? []).filter((v) => Number.isFinite(v) && (!log || v > 0));
+  const Y = finis(y), G = finis(ghost);
+  if (log) {
+    const f = (a) => a.map(Math.log10);
+    const ly = f(Y.length ? Y : [1e-3, 1]), lg = f(G);
+    const lo = Math.min(...ly), hi = Math.max(...ly);
+    const lo2 = lg.length ? Math.max(Math.min(lo, ...lg), lo - 1) : lo, hi2 = lg.length ? Math.min(Math.max(hi, ...lg), hi + 1) : hi;
+    return { lo: 10 ** lo2, hi: 10 ** hi2, coupe: lg.some((v) => v < lo2 - 1e-9 || v > hi2 + 1e-9) };
+  }
+  if (!Y.length) Y.push(0, 1);
+  let lo = Math.min(0, ...Y), hi = Math.max(...Y);
+  if (hi - lo < 1e-9) hi = lo + (Math.abs(lo) || 1);
+  const e = hi - lo;
+  const lo2 = G.length ? Math.max(Math.min(lo, ...G), lo - e) : lo, hi2 = G.length ? Math.min(Math.max(hi, ...G), hi + e) : hi;
+  return { lo: lo2, hi: hi2, coupe: G.some((v) => v < lo2 - 1e-9 * e || v > hi2 + 1e-9 * e) };
+}
+
+let nClip = 0;
 export function drawChart(host, { t, y, ghost, log = false, unit = "" }) {
   host.replaceChildren();
   const W = Math.max(260, host.clientWidth || 360), H = 190;
   const m = { l: 40, r: 6, t: 10, b: 26 };
   const iw = W - m.l - m.r, ih = H - m.t - m.b;
-  let vals = Array.from(y);
-  if (ghost) vals = vals.concat(Array.from(ghost));
-  vals = vals.filter(Number.isFinite);
-
-  let ticks, sy, lo, hi;
+  let { lo, hi, coupe } = echelle(y, ghost, log);
+  let ticks, sy;
   if (log) {
-    const pos = vals.filter((v) => v > 0);
-    lo = pos.length ? Math.min(...pos) : 1e-3;
-    hi = pos.length ? Math.max(...pos) : 1;
     const l0 = Math.floor(Math.log10(lo)), l1 = Math.max(Math.ceil(Math.log10(hi)), l0 + 1);
     ticks = [];
     for (let e = l0; e <= l1; e++) ticks.push(10 ** e);
     sy = (v) => m.t + ih - ((Math.log10(Math.max(v, 10 ** l0)) - l0) / (l1 - l0)) * ih;
   } else {
-    lo = Math.min(0, ...vals);
-    hi = Math.max(...vals);
-    if (hi - lo < 1e-9) hi = lo + (Math.abs(lo) || 1);
-    ticks = niceTicks(lo, hi * 1.06);
+    ticks = niceTicks(lo, hi + (hi - lo) * 0.06);
     lo = ticks[0]; hi = ticks[ticks.length - 1];
     sy = (v) => m.t + ih - ((v - lo) / (hi - lo)) * ih;
   }
@@ -81,7 +94,12 @@ export function drawChart(host, { t, y, ghost, log = false, unit = "" }) {
     s += `<text class="tick" x="${last ? W - m.r : sx(tt)}" y="${H - 6}" text-anchor="${last ? "end" : "middle"}">${tt}${last ? " ans" : ""}</text>`;
   }
   const d = path(y);
-  if (ghost) s += `<path class="ghost" d="${path(ghost)}"/>`;
+  if (ghost) {
+    const id = `cadre-${++nClip}`;
+    s += `<clipPath id="${id}"><rect x="${m.l}" y="${m.t}" width="${iw}" height="${ih}"/></clipPath>`;
+    s += `<path class="ghost" clip-path="url(#${id})" d="${path(ghost)}"/>`;
+    if (coupe) s += `<text class="tick fantome-note" x="${W - m.r}" y="${m.t + 10}" text-anchor="end">ancienne courbe hors cadre</text>`;
+  }
   s += `<path class="serie" d="${d}"/>`;
   s += `<line class="cross" y1="${m.t}" y2="${m.t + ih}" x1="-10" x2="-10"/><circle class="dot" r="4" cx="-10" cy="-10"/>`;
   s += `<rect class="hover" x="${m.l}" y="${m.t}" width="${iw}" height="${ih}"/></svg>`;

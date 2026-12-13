@@ -18,22 +18,29 @@ En bas à gauche, l'icône des curseurs (P) affiche ou masque tous les paramètr
 Il n'y a pas de brique « paramètre » : les paramètres naissent des équations (voir plus bas).
 
 La page **enseignant** (`admin.html`, <https://kilianrouge.github.io/world-tiers/admin.html>) sert d'abord à voir
-le travail de la classe. On y ouvre une **salle** ; les élèves la rejoignent par son lien (`?salle=CODE`) avec un pseudo.
-Au centre, une carte par élève (en ligne ou non, étape, briques) ; un clic ouvre son modèle en grand, mis à jour
-en direct, pour le projeter (bouton plein écran).
+le travail des élèves. Chaque élève qui ouvre l'app sur le site a une **session**, visible 24 h : au centre, une carte
+par session (en ligne ou non, étape, aperçu des courbes et des équations) ; un clic ouvre le modèle en grand, mis à jour
+en direct, pour le projeter (bouton plein écran). Une croix retire une session de la liste (« les remettre » les rend).
 
-Le menu latéral (bouton en haut à gauche, s'ouvre et se ferme) règle la séance, en direct pour toute la salle :
+Deux liens élèves : le **lien principal** (nom par défaut « Héron 27 », que l'élève peut changer en cliquant sur le badge
+en haut) et le **lien bis** (`?nom`), qui oblige à taper son nom avant de commencer. Depuis le badge, l'élève peut aussi
+refuser le partage de son modèle.
 
-- **Parcours** : masquer ou remettre une étape ; **imposer** une étape à tous ; **rendre la main** ramène chaque
-  élève à l'étape où il en était ;
+Le menu latéral (bouton en haut à gauche, s'ouvre et se ferme) :
+
+- **Accès** : la clé enseignant (secret du serveur, voir plus bas) ;
+- **Parcours** : cliquer sur une étape ouvre son modèle sur l'écran de l'enseignant, au **point de départ** ou à la
+  **solution** (`js/etapes.js`) ; masquer ou remettre une étape ; **imposer** une étape à tous : chaque élève passe à cette
+  étape avec son modèle de départ, son étape et son modèle sont gardés et un bouton l'y ramène quand il veut ; il peut aussi
+  continuer le parcours. **Rendre la main** ramène à leur étape et à leur modèle les élèves restés sur l'étape imposée ;
 - **mode** (guidé, libre ou au choix), **aides** (tableau ci-dessous), **Albert** (adresse du relais).
 
-Sans salle, les réglages voyagent dans le lien élève (`?mode=guide&etape=3&aides=…&sans=pression`),
-et un modèle partagé par un élève garde les mêmes réglages.
+Ces réglages partent en direct vers toutes les sessions. Sans serveur, ils peuvent voyager dans le lien élève
+(`?mode=guide&etape=3&aides=…&sans=pression`), et un modèle partagé par un élève garde les mêmes réglages.
 
-La salle est un Cloudflare Worker avec un objet durable par salle (`serveur/salle.js`, WebSocket) :
-la clé d'enseignant n'est donnée qu'à la création et reste dans le navigateur de l'enseignant ;
-une salle sans activité pendant 30 jours est effacée avec les modèles. Mise en ligne : `cd serveur && npx wrangler deploy`.
+Le serveur est un Cloudflare Worker avec un objet durable (`serveur/sessions.js`, WebSocket). Mise en ligne :
+`cd serveur && npx wrangler deploy`. La clé enseignant est un secret, choisi et tapé par l'enseignant :
+`npx wrangler secret put CLE_ENSEIGNANT --name world-tiers-salle`. Une session sans activité depuis 24 h est effacée.
 
 | Aide | Par défaut | Effet |
 |---|---|---|
@@ -83,7 +90,8 @@ npm test
 | `js/objectifs.js` | étapes du parcours guidé, leurs critères et silhouettes |
 | `js/aides.js` | aides réglables et lien élève |
 | `admin.html`, `js/admin.js` | page enseignant |
-| `js/salle.js`, `serveur/salle.js` | salle de classe : client et serveur (Cloudflare) |
+| `js/session.js`, `serveur/sessions.js` | sessions des élèves : client et serveur (Cloudflare) |
+| `js/etapes.js` | modèles de référence : départ et solution de chaque étape |
 
 ## Publier sur GitHub Pages
 
@@ -154,7 +162,7 @@ Modèle visé (Hubbert de base) : dC/dt = r C (1 − C/(k A R)), dR/dt = −C/A 
 1. Faire croître la consommation (boucle sur C, dC/dt = `r C`)
 2. Puiser dans une ressource (C → R, dR/dt = `-C`)
 3. Faire culminer la consommation : pic puis déclin sous la moitié du maximum (R → C, dC/dt = `r C (1 - C/(k R))`)
-4. Rendre la ressource renouvelable (boucle sur R ; C₀ = 0, R₀ = 100 : `g R - C` s'emballe, l'élève introduit `R_max`)
+4. Rendre la ressource renouvelable (boucle sur R ; vérifiée sans consommation et ressource entamée, quels que soient les réglages : `g R - C` s'emballe, l'élève introduit `R_max`)
 5. Stabiliser la consommation (C₀ = 1, R₀ = R_max)
 6. Ajouter le progrès technique (efficacité A et sa boucle : capacité `k A R`, ressource utilisée `C/A`)
 7. Nommer la pression sur la ressource (variable intermédiaire P = `C/(k A R)`, utilisée par C : `r C (1 - P)`)

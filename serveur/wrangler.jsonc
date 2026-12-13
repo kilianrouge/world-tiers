@@ -1,13 +1,18 @@
-// Serveur de salle de World⅓ (voir salle.js).
-//   npx wrangler dev      essai local (http://127.0.0.1:8787)
+// Serveur des sessions de World⅓ (voir sessions.js).
+//   npx wrangler dev      essai local (clé d'essai : serveur/.dev.vars, CLE_ENSEIGNANT=…)
 //   npx wrangler deploy   mise en ligne : https://world-tiers-salle.<sous-domaine>.workers.dev
+//   npx wrangler secret put CLE_ENSEIGNANT   la clé de la page enseignant (choisie et tapée par l'enseignant)
 {
   "name": "world-tiers-salle",
-  "main": "salle.js",
+  "main": "sessions.js",
   "compatibility_date": "2026-12-01",
   "durable_objects": {
-    "bindings": [{ "name": "SALLE", "class_name": "Salle" }]
+    "bindings": [{ "name": "CLASSE", "class_name": "Classe" }]
   },
-  // objets durables à stockage SQLite : disponibles dans l'offre gratuite
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Salle"] }]
+  // objets durables à stockage SQLite : disponibles dans l'offre gratuite.
+  // v2 : les salles (v1) sont remplacées par une seule classe ; leurs données d'essai sont effacées.
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["Salle"] },
+    { "tag": "v2", "new_sqlite_classes": ["Classe"], "deleted_classes": ["Salle"] }
+  ]
 }
