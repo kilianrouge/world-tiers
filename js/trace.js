@@ -1,10 +1,9 @@
 // Tracé des flèches, sans DOM : pour chaque flèche on essaie quelques formes
-// (courbure d'une flèche, côté d'une boucle, point d'accroche d'un lien sur une flèche)
-// et on garde celle qui gêne le moins : pas de trait à travers une brique ou son nom,
+// (courbure d'une flèche, côté d'une boucle) et on garde celle qui gêne le moins : pas de trait à travers une brique ou son nom,
 // pas deux traits qui courent l'un sur l'autre, des arrivées distinctes sur une même brique.
 // Les croisements francs restent permis : ils se lisent (le trait du dessus est détouré).
 
-export const SIZE = { var: { r: 34 }, stock: { w: 112, h: 64 }, param: { w: 92, h: 36 } };
+export const SIZE = { var: { r: 34 }, stock: { w: 112, h: 64 }, aux: { w: 96, h: 40 } };
 
 export function inside(n, x, y, pad = 0) {
   const dx = x - n.x, dy = y - n.y;
@@ -93,29 +92,6 @@ function boucle(A, deg) {
   return sample(fn, exitT(fn, A, 0, 0.5, 2), 1 - exitT((t) => fn(1 - t), A, 0, 0.5, 4));
 }
 
-// Lien sur une flèche : il rejoint la flèche et s'y fond, comme un affluent, au point d'accroche f
-// (fraction de la flèche) : il arrive dans le sens de la flèche, tangent à elle. k : courbure du départ.
-const ACCROCHES = [0.45, 0.3, 0.6, 0.2, 0.72];
-const COURBURES_LIEN = [0.1, -0.1, 0.24, -0.24, 0.4, -0.4, 0];
-export const FUSION = 40; // longueur sur laquelle le lien se confond avec la flèche
-function lien(A, hote, f, k) {
-  const n = hote.pts.length - 1, it = Math.min(Math.max(Math.round(n * f), 1), n - 1);
-  const T = hote.pts[it];
-  const [h0, h1] = [hote.pts[it - 1], hote.pts[it + 1]];
-  const hl = Math.hypot(h1[0] - h0[0], h1[1] - h0[1]) || 1, h = [(h1[0] - h0[0]) / hl, (h1[1] - h0[1]) / hl];
-  const p0 = [A.x, A.y];
-  const dx = T[0] - p0[0], dy = T[1] - p0[1], d = Math.hypot(dx, dy) || 1;
-  const Lc = Math.min(Math.max(0.45 * d, 30), 110);
-  const c1 = [p0[0] + dx * 0.35 - dy * k, p0[1] + dy * 0.35 + dx * k];
-  const c2 = [T[0] - h[0] * Lc, T[1] - h[1] * Lc];
-  const fn = (t) => cubic(p0, c1, c2, T, t);
-  const g = sample(fn, exitT(fn, A, 0, 1, 3), 1);
-  g.target = T;
-  // une source en aval du point d'accroche obligerait le lien à faire demi-tour
-  g.demiTour = Math.max(0, (-dx * h[0] - dy * h[1]) / d);
-  return g;
-}
-
 // ----- ce qui gêne -----
 const PRES = 14; // deux traits à moins de 14 unités courent l'un sur l'autre
 
@@ -132,7 +108,7 @@ function obstacles(nodes) {
 const dansRect = (r, x, y, pad) => x >= r[0] - pad && x <= r[2] + pad && y >= r[1] - pad && y <= r[3] + pad;
 const loin = (a, b, m) => a[0] > b[2] + m || b[0] > a[2] + m || a[1] > b[3] + m || b[1] > a[3] + m;
 
-function gene(g, propre, autres, obs, opts = {}) {
+function gene(g, propre, autres, obs) {
   let c = 0;
   const pts = g.pts;
   for (let i = 0; i < pts.length; i += 2) {
@@ -142,49 +118,35 @@ function gene(g, propre, autres, obs, opts = {}) {
       if (dansRect(o.nom, x, y, 2)) c += 30;
     }
   }
-  for (const [id, h] of autres) {
-    // deux liens qui visent le même point d'une flèche (même s'ils arrivent de part et d'autre)
-    if (g.target && h.target) {
-      const d = Math.hypot(g.target[0] - h.target[0], g.target[1] - h.target[1]);
-      if (d < 34) c += 12 * (34 - d);
-    }
+  for (const [, h] of autres) {
     if (loin(g.box, h.box, PRES)) continue;
     for (let i = 0; i < pts.length; i += 2) {
-      if (opts.hote === id && Math.hypot(pts[i][0] - g.target[0], pts[i][1] - g.target[1]) < FUSION + 10) continue;
       const d = distToPolyline(pts[i], h.grossier);
       if (d < PRES) c += 2 * (PRES - d);
     }
   }
-  if (g.demiTour) c += g.demiTour * 160;
   return c;
 }
 
 /**
- * La géométrie de toutes les flèches : { [id]: { pts, d, mid, box, target?, signe? } }.
+ * La géométrie de toutes les flèches (from = to : une boucle) : { [id]: { pts, d, mid, box, signe } }.
  * signe : où écrire + ou − (à côté du trait, là où rien d'autre n'est écrit).
  */
 export function layout(model) {
   const N = Object.fromEntries(model.nodes.map((n) => [n.id, n]));
   const obs = obstacles(model.nodes);
-  const fleches = model.links.filter((L) => !L.toLink && N[L.from] && N[L.to]);
-  const liens = model.links.filter((L) => L.toLink && N[L.from]);
+  const fleches = model.links.filter((L) => N[L.from] && N[L.to]);
   const geom = {};
 
   // Une passe : chaque flèche prend la forme la moins gênante, compte tenu des autres déjà posées.
   const placer = (L) => {
-    const surElle = new Set(model.links.filter((M) => M.toLink === L.id).map((M) => M.id));
-    const autres = Object.entries(geom).filter(([id]) => id !== L.id && !surElle.has(id));
+    const autres = Object.entries(geom).filter(([id]) => id !== L.id);
     let best = null, bc = Infinity;
-    const essayer = (g, pref, propre, opts) => {
-      const c = pref + gene(g, propre, autres, obs, opts);
+    const essayer = (g, pref, propre) => {
+      const c = pref + gene(g, propre, autres, obs);
       if (c < bc - 1e-6) { bc = c; best = g; }
     };
-    if (L.toLink) {
-      const hote = geom[L.toLink];
-      if (!hote) { delete geom[L.id]; return; }
-      ACCROCHES.forEach((f, i) => COURBURES_LIEN.forEach((k, j) =>
-        essayer(lien(N[L.from], hote, f, k), 6 * i + 3 * j, new Set([L.from]), { hote: L.toLink })));
-    } else if (L.from === L.to) {
+    if (L.from === L.to) {
       COTES.forEach((a) => {
         const ecart = Math.abs(((a + 90 + 540) % 360) - 180); // 0 au-dessus, 180 en dessous
         essayer(boucle(N[L.from], a), ecart * 0.25, new Set([L.from]));
@@ -196,7 +158,6 @@ export function layout(model) {
   };
   for (let passe = 0; passe < 2; passe++) {
     for (const L of fleches) placer(L);
-    for (const L of liens) placer(L);
   }
 
   // Les signes : à côté du trait, du côté et à l'endroit les plus dégagés.
@@ -228,12 +189,6 @@ export function layout(model) {
     g.signe = best;
     poses.push(best);
   }
-  for (const g of Object.values(geom)) {
-    g.d = chemin(g.pts);
-    if (g.target) { // le détourage s'arrête là où le lien se fond dans la flèche, sinon il la couperait
-      const avant = g.pts.filter((p) => Math.hypot(p[0] - g.target[0], p[1] - g.target[1]) > FUSION);
-      g.detour = avant.length > 1 ? chemin(avant) : "";
-    }
-  }
+  for (const g of Object.values(geom)) g.d = chemin(g.pts);
   return geom;
 }

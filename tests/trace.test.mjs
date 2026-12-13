@@ -2,22 +2,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { addNode, addLink, initialModel, getNode } from "../js/model.js";
-import { layout, inside, distToPolyline, FUSION } from "../js/trace.js";
+import { layout, inside, distToPolyline } from "../js/trace.js";
 
-// Le modèle complet, avec en plus des flèches qui se font concurrence (R → C, A → C).
+// Le modèle complet : C ⇄ R, A → C, A → R, et les boucles de C, R et A.
 function charge() {
   const m = initialModel();
-  const bC = addLink(m, { from: "C", to: "C" }).link;
   addNode(m, "R");
-  const CR = addLink(m, { from: "C", to: "R" }).link;
-  addLink(m, { from: "R", toLink: bC.id });
-  addLink(m, { from: "R", to: "R" });
   addNode(m, "A");
-  addLink(m, { from: "A", to: "A" });
-  addLink(m, { from: "A", toLink: bC.id });
-  addLink(m, { from: "A", toLink: CR.id });
-  addLink(m, { from: "R", to: "C" });
-  addLink(m, { from: "A", to: "C" });
+  for (const [a, b] of [["C", "R"], ["R", "C"], ["A", "C"], ["A", "R"]]) addLink(m, { from: a, to: b });
+  for (const x of ["C", "R", "A"]) addLink(m, { from: x, to: x });
   return m;
 }
 const place = (m, id, x, y) => Object.assign(getNode(m, id), { x, y });
@@ -30,10 +23,7 @@ function pireRecouvrement(m, g) {
     let run = 0;
     for (const p of g[L.id].pts) {
       const pres = distToPolyline(p, g[M.id].pts) < 5;
-      // là où un lien se fond dans sa flèche, les deux traits se confondent : c'est voulu
-      const fusion = (X, Y) => X.toLink === Y.id && Math.hypot(p[0] - g[X.id].target[0], p[1] - g[X.id].target[1]) < FUSION + 10;
-      const auBout = fusion(L, M) || fusion(M, L);
-      run = pres && !auBout ? run + 1 : 0;
+      run = pres ? run + 1 : 0;
       if (run > pire.n) pire = { n: run, L: L.id, M: M.id };
     }
   }
@@ -67,17 +57,12 @@ for (const [nom, agencer] of Object.entries(AGENCEMENTS)) {
     const r = pireRecouvrement(m, g);
     assert.ok(r.n <= 3, `${r.L} court sur ${r.M} sur ${r.n} points`);
     // les signes ne se chevauchent pas et ne sont pas sur une brique
-    const signes = m.links.filter((L) => !L.toLink).map((L) => g[L.id].signe);
+    const signes = m.links.map((L) => g[L.id].signe);
     for (let i = 0; i < signes.length; i++) {
       for (const n of m.nodes) assert.ok(!inside(n, ...signes[i], 4), "signe sur une brique");
       for (let j = i + 1; j < signes.length; j++) {
         assert.ok(Math.hypot(signes[i][0] - signes[j][0], signes[i][1] - signes[j][1]) > 12, "deux signes l'un sur l'autre");
       }
-    }
-    // deux liens posés sur la même flèche n'y arrivent pas au même point
-    const cibles = m.links.filter((L) => L.toLink).map((L) => g[L.id].target);
-    for (let i = 0; i < cibles.length; i++) for (let j = i + 1; j < cibles.length; j++) {
-      assert.ok(Math.hypot(cibles[i][0] - cibles[j][0], cibles[i][1] - cibles[j][1]) > 20, "deux liens au même point");
     }
   });
 }
@@ -89,6 +74,17 @@ test("A → B et B → A ne se recouvrent pas", () => {
   addLink(m, { from: "R", to: "C" });
   const g = layout(m);
   assert.ok(pireRecouvrement(m, g).n === 0);
+});
+
+test("une variable intermédiaire entre deux briques : contournée", () => {
+  const m = charge();
+  const P = addNode(m, null, 0, 0, { nom: "Pression", tex: "P", kind: "aux" });
+  const C = getNode(m, "C"), R = getNode(m, "R");
+  Object.assign(P, { x: (C.x + R.x) / 2, y: (C.y + R.y) / 2 });
+  for (const x of ["C", "R"]) addLink(m, { from: x, to: "P" });
+  addLink(m, { from: "P", to: "C" });
+  const g = layout(m);
+  assert.deepEqual(traversees(m, g), []);
 });
 
 test("assez rapide pour suivre une brique qu'on déplace", () => {

@@ -1,9 +1,9 @@
 // Le schéma : briques et flèches, avec deux outils.
 //   - Sélection : toucher pour sélectionner, glisser une brique pour la déplacer,
 //     glisser dans le vide pour déplacer la vue, double-toucher le vide pour ajouter une brique.
-//   - Lien (crayon) : glisser d'une brique à une autre = flèche ; revenir sur la brique = boucle ;
-//     d'une brique, lâcher sur une flèche = rendre son symbole disponible dans le terme
-//     (le lien est alors tracé comme un affluent qui rejoint la flèche).
+//   - Lien (crayon) : glisser d'une brique A à une brique B = flèche : A devient disponible dans
+//     l'équation de B. Les boucles ne se tracent pas : elles apparaissent quand une grandeur
+//     figure dans sa propre équation.
 // Zoom : pincement, ou Ctrl/Cmd + molette.
 
 import { SIZE, inside, distToPolyline, layout } from "./trace.js";
@@ -40,7 +40,7 @@ function symbol(parent, tex, y, size) {
 }
 
 export function createCanvas(svg, cb) {
-  let model = null, sel = null, kinds = {};
+  let model = null, sel = null, info = { signes: {}, inutiles: new Set(), boucles: [], bad: new Set() };
   let view = { x: -400, y: -300, w: 800, h: 600 };
   let userView = false;
   let fitted = false;
@@ -57,7 +57,7 @@ export function createCanvas(svg, cb) {
   const f = el("filter", { id: "ombre", x: "-30%", y: "-30%", width: "160%", height: "170%" }, defs);
   el("feDropShadow", { dx: 0, dy: 1.5, stdDeviation: 1.6, "flood-color": "#0d2a2d", "flood-opacity": 0.10 }, f);
   el("feDropShadow", { dx: 0, dy: 6, stdDeviation: 7, "flood-color": "#0d2a2d", "flood-opacity": 0.10 }, f);
-  for (const cls of ["pos", "neg", "mod", "sel"]) {
+  for (const cls of ["pos", "neg", "inutile", "sel"]) {
     const mk = el("marker", { id: `tip-${cls}`, viewBox: "0 0 12 12", refX: 9, refY: 6, markerWidth: 12, markerHeight: 12,
       orient: "auto-start-reverse", markerUnits: "userSpaceOnUse" }, defs);
     el("path", { d: "M1,1.5 L10.5,6 L1,10.5 Q3.2,6 1,1.5 z", class: `tip ${cls}` }, mk);
@@ -104,51 +104,55 @@ export function createCanvas(svg, cb) {
   }
 
   // ----- géométrie des flèches : voir trace.js -----
-  function computeGeom() { geom = layout(model); }
+  // les boucles (déduites des équations) sont tracées comme des flèches d'une brique vers elle-même
+  function computeGeom() {
+    geom = layout({ nodes: model.nodes, links: [...model.links, ...info.boucles.map((b) => ({ id: b.id, from: b.node, to: b.node }))] });
+  }
 
   // ----- dessin -----
   function nodeShape(n, g, cls, pad = 0) {
     if (n.kind === "var") return el("circle", { r: SIZE.var.r + pad, class: cls }, g);
     const s = SIZE[n.kind];
-    const rx = n.kind === "param" ? s.h / 2 + pad : 14 + pad;
+    const rx = n.kind === "aux" ? s.h / 2 + pad : 14 + pad;
     return el("rect", { x: -s.w / 2 - pad, y: -s.h / 2 - pad, width: s.w + 2 * pad, height: s.h + 2 * pad, rx, class: cls }, g);
   }
 
-  function render(m, selection, linkKinds, bad = new Set()) {
-    model = m; sel = selection; kinds = linkKinds || {};
+  /** info : { signes: {id → ±1|0}, inutiles: Set, boucles: [{ id, node, sign }], bad: Set(ids de briques) }. */
+  function render(m, selection, inf = info) {
+    model = m; sel = selection; info = { signes: {}, inutiles: new Set(), boucles: [], bad: new Set(), ...inf };
     computeGeom();
     gLinks.replaceChildren();
     gNodes.replaceChildren();
-    for (const L of model.links) {
-      const g = geom[L.id];
+    const traits = [
+      ...model.links.map((L) => ({ id: L.id, signe: info.signes[L.id] ?? 0, inutile: info.inutiles.has(L.id), boucle: false })),
+      ...info.boucles.map((b) => ({ id: b.id, signe: b.sign, inutile: false, boucle: true })),
+    ];
+    for (const T of traits) {
+      const g = geom[T.id];
       if (!g) continue;
-      const kind = kinds[L.id];
-      // un lien prend la couleur de la flèche dans laquelle il se fond
-      const signe = kind === "modulation" ? model.links.find((H) => H.id === L.toLink)?.sign ?? 1 : L.sign;
-      const cls = (kind === "modulation" ? "mod " : "") + (signe < 0 ? "neg" : "pos");
-      const isSel = sel?.type === "link" && sel.id === L.id;
-      const grp = el("g", { class: `link ${cls}${bad.has(L.id) ? " invalide" : ""}${isSel ? " selected" : ""}${hoverTarget === L.id ? " target" : ""}`, "data-link": L.id }, gLinks);
-      // détourage : coupe les traits déjà dessinés, un croisement se lit (pas au bout d'un lien, qui couperait sa flèche)
-      el("path", { d: g.detour ?? g.d, class: "detour" }, grp);
-      if (isSel || hoverTarget === L.id) el("path", { d: g.d, class: "halo" }, grp);
-      // un lien sur une flèche se fond en elle : pas de pointe, c'est la flèche qui la porte
-      el("path", { d: g.d, class: "stroke", ...(kind === "modulation" ? {} : { "marker-end": `url(#tip-${isSel ? "sel" : cls})` }) }, grp);
-      el("path", { d: g.d, class: "hit" }, grp);
-      if (kind !== "modulation" && g.signe) {
+      const cls = T.inutile ? "inutile" : T.signe < 0 ? "neg" : "pos";
+      const isSel = sel?.type === "link" && sel.id === T.id;
+      const grp = el("g", { class: `link ${cls}${T.boucle ? " boucle" : ""}${isSel ? " selected" : ""}`,
+        ...(T.boucle ? {} : { "data-link": T.id }) }, gLinks);
+      el("path", { d: g.d, class: "detour" }, grp); // coupe les traits déjà dessinés : un croisement se lit
+      if (isSel) el("path", { d: g.d, class: "halo" }, grp);
+      el("path", { d: g.d, class: "stroke", "marker-end": `url(#tip-${isSel ? "sel" : cls})` }, grp);
+      if (!T.boucle) el("path", { d: g.d, class: "hit" }, grp);
+      if (!T.inutile && T.signe && g.signe) {
         // signe à côté du trait, à l'endroit le plus dégagé (voir trace.js)
         el("circle", { cx: g.signe[0], cy: g.signe[1], r: 7.5, class: "badge-fond" }, grp);
         const t = el("text", { x: g.signe[0], y: g.signe[1] + 5.5, "text-anchor": "middle", class: "badge-t" }, grp);
-        t.textContent = L.sign < 0 ? "−" : "+";
+        t.textContent = T.signe < 0 ? "−" : "+";
       }
     }
     for (const n of model.nodes) {
       const isSel = sel?.type === "node" && sel.id === n.id;
-      const g = el("g", { class: `node ${n.kind}${isSel ? " selected" : ""}${hoverTarget === n.id ? " target" : ""}`, "data-node": n.id,
+      const g = el("g", { class: `node ${n.kind}${isSel ? " selected" : ""}${hoverTarget === n.id ? " target" : ""}${info.bad.has(n.id) ? " invalide" : ""}`, "data-node": n.id,
         transform: `translate(${n.x},${n.y})` }, gNodes);
       if (isSel || hoverTarget === n.id) nodeShape(n, g, "ring", 6);
       nodeShape(n, g, "shape");
-      const petit = n.kind === "param";
-      symbol(g, n.tex, petit ? 6 : 9, petit ? 19 : 27);
+      const petit = n.kind === "aux";
+      symbol(g, n.tex, petit ? 7 : 9, petit ? 21 : 27);
       const below = n.kind === "var" ? SIZE.var.r : SIZE[n.kind].h / 2;
       const name = el("text", { x: 0, y: below + 20, "text-anchor": "middle", class: "nom" }, g);
       name.textContent = n.nom;
@@ -163,7 +167,7 @@ export function createCanvas(svg, cb) {
     return null;
   };
   const linkAt = (p) => {
-    let best = null, bd = 18 * scale(); // tolérance large : on lâche souvent un lien sur une boucle
+    let best = null, bd = 12 * scale();
     for (const L of model.links) {
       const g = geom[L.id];
       if (!g) continue;
@@ -174,10 +178,7 @@ export function createCanvas(svg, cb) {
   };
   function targetOf(p, from) {
     const n = nodeAt(p, 10);
-    if (n) return { node: n };
-    const L = linkAt(p);
-    if (L && L.from !== from.id) return { link: L };
-    return null;
+    return n ? { node: n } : null;
   }
 
   // ----- gestes -----
@@ -226,15 +227,15 @@ export function createCanvas(svg, cb) {
       press.maxD = Math.max(press.maxD, Math.hypot(p[0] - press.node.x, p[1] - press.node.y));
       draft.setAttribute("d", "M" + press.path.map((q) => `${q[0].toFixed(1)},${q[1].toFixed(1)}`).join(" L"));
       const tg = targetOf(p, press.node);
-      const id = tg?.node?.id ?? tg?.link?.id ?? null;
+      const id = tg?.node?.id ?? null;
       const want = tg?.node?.id === press.node.id && press.maxD < 60 ? null : id;
-      if (want !== hoverTarget) { hoverTarget = want; render(model, sel, kinds); }
+      if (want !== hoverTarget) { hoverTarget = want; render(model, sel, info); }
     } else if (press.type === "move") {
       const p = toSvg(e);
       press.node.x = Math.round(press.n0[0] + p[0] - press.p0[0]);
       press.node.y = Math.round(press.n0[1] + p[1] - press.p0[1]);
       svg.classList.add("moving");
-      render(model, sel, kinds);
+      render(model, sel, info);
     } else if (press.type === "pan" && moved > TAP) {
       const s = scale();
       view.x = press.view.x - (c[0] - press.c0[0]) * s;
@@ -255,7 +256,7 @@ export function createCanvas(svg, cb) {
     draft.setAttribute("d", "");
     const hadHover = hoverTarget;
     hoverTarget = null;
-    if (e.type === "pointercancel") { if (hadHover) render(model, sel, kinds); return; }
+    if (e.type === "pointercancel") { if (hadHover) render(model, sel, info); return; }
     if (pr.type === "node") cb.onSelect({ type: "node", id: pr.node.id });
     else if (pr.type === "link") cb.onSelect({ type: "link", id: pr.link.id });
     else if (pr.type === "pan") {
@@ -277,8 +278,7 @@ export function createCanvas(svg, cb) {
         if (pr.maxD >= 60) cb.onLink({ from: pr.node.id, to: pr.node.id });
         else cb.onSelect({ type: "node", id: pr.node.id });
       } else if (tg?.node) cb.onLink({ from: pr.node.id, to: tg.node.id });
-      else if (tg?.link) cb.onLink({ from: pr.node.id, toLink: tg.link.id });
-      else { cb.onHint("Terminez le lien sur une brique, ou sur une autre flèche."); render(model, sel, kinds); }
+      else { cb.onHint("Terminez la flèche sur une brique."); render(model, sel, info); }
     }
   };
   svg.addEventListener("pointerup", end);

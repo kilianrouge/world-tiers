@@ -2,8 +2,8 @@
 // d'après la PLACE qu'il occupe dans le terme, jamais d'après sa lettre
 // (k, b ou R_max se lisent pareil s'ils sont au même endroit).
 //
-// Rôles reconnus, dans le terme d'une flèche (ou d'une boucle) vers une grandeur :
-//   taux      p × (… X …)            taux de croissance, de régénération, de dépréciation ; effet A → B
+// Rôles reconnus, dans l'équation d'une grandeur X (ou la formule d'une variable intermédiaire) :
+//   taux      p × (… X …)            taux de croissance, de régénération, de dépréciation ; p × A : effet de A
 //   plafond   X/p, (p − X)           capacité, niveau de saturation de X
 //   part      X/(p Y)                plafond de X exprimé en part de Y (part du stock utilisable)
 //   demi      X/(X + p)              seuil de demi-saturation
@@ -84,7 +84,9 @@ export function role(e, pid) {
     const autres = F.filter((f) => f !== ici);
     const X = etats(T);
     if (!ici.den && !X.length && autres.every((f) => nu(f.e).t === "num")) return { r: "apport", s };
-    if (!ici.den && X.length) return { r: "taux", s };
+    // direct : les grandeurs qui sont elles-mêmes des facteurs du terme (C dans r C (1 - C/K))
+    const direct = autres.filter((f) => !f.den && nu(f.e).t === "sym" && nu(f.e).ref?.id && !nu(f.e).ref.pid).map((f) => nu(f.e).ref.id);
+    if (!ici.den && X.length) return { r: "taux", s, X, direct };
     if (ici.den && X.length && F.filter((f) => f.den).length === 1) return { r: "duree" };
   }
   // 2. plus profond : fraction, différence, puissance
@@ -123,22 +125,29 @@ function profond(e, pid) {
 const labelTaux = (B, cible) => `${B.kind === "stock" ? "Taux de régénération" : "Taux de croissance"} (${cible})`;
 
 /**
- * ctx : { e, pid, A, B, boucle, f, noeuds }
- *  e : le terme analysé ; A, B : source et cible { nom, kind, x0, taux? } (taux : taux propre de la
- *  brique de bibliothèque, pour sa boucle) ; f(p) : le terme au départ si le paramètre vaut p ;
- *  noeuds : { id → { nom, kind, x0, ref } } (ref : valeur initiale de bibliothèque, à défaut x0).
+ * ctx : { e, pid, B, f, noeuds }
+ *  e : l'équation analysée ; B : la brique dont c'est l'équation { id, nom, kind, x0, taux? } (taux : taux
+ *  propre de la brique de bibliothèque, pour p × B dans sa propre équation) ; f(p) : l'équation au départ
+ *  si le paramètre vaut p ; noeuds : { id → { nom, kind, x0, ref } } (ref : valeur initiale de bibliothèque).
  * Renvoie { label, value, min, max, step, pct, role } ; role résume la place du paramètre.
  */
 export function calibrate(ctx) {
-  const { e, pid, A, B, boucle, f, noeuds } = ctx;
-  const cible = minuscule(B.nom), source = minuscule(A.nom);
+  const { e, pid, B, f, noeuds } = ctx;
+  const cible = minuscule(B.nom);
+  const inter = B.kind === "aux";
   const R = e ? role(e, pid) : null;
   const ref = (id) => Math.abs(noeuds[id]?.ref ?? noeuds[id]?.x0) || 1;
   const nomDe = (id) => minuscule(noeuds[id]?.nom ?? id);
-  const signature = R ? [R.r, R.s ?? "", R.X ?? "", (R.Y ?? []).join("·"), boucle ? "boucle" : `${A.nom}→${B.nom}`].join("|") : "ampleur";
+  // un taux sur la grandeur elle-même (p C dans dC/dt) ; sinon, l'effet d'une autre brique (p R dans dC/dt)
+  // propre : la grandeur est facteur du terme (r C), ou la seule grandeur qui y figure (g (R_max - R))
+  const autresGrandeurs = R?.r === "taux" ? [...R.direct, ...R.X].filter((x) => x !== B.id) : [];
+  const propre = R?.r === "taux" && !inter && (R.direct.includes(B.id) || (R.X.includes(B.id) && !autresGrandeurs.length));
+  const source = R?.r === "taux" && !propre ? [...R.direct, ...R.X].find((x) => x !== B.id) ?? null : null;
+  const signature = R ? [R.r, R.s ?? "", propre ? "propre" : source ?? "", R.X && !Array.isArray(R.X) ? R.X : "",
+    (R.Y ?? []).join("·"), B.id].join("|") : "ampleur";
   const fin = (o) => ({ pct: false, ...o, role: signature });
 
-  if (R?.r === "taux" && boucle) {
+  if (propre) {
     if (R.s > 0 && B.taux) return fin({ min: 0, step: 0.001, pct: true, ...B.taux, label: B.taux.label ?? labelTaux(B, cible) });
     return fin({ value: 0.05, min: 0, max: 0.2, step: 0.001, pct: true,
       label: R.s > 0 ? labelTaux(B, cible) : `Taux de dépréciation (${cible})` });
@@ -167,8 +176,8 @@ export function calibrate(ctx) {
   }
   if (R?.r === "duree") return fin({ value: 10, min: 1, max: 50, step: 1, label: `Délai, en années (${cible})` });
 
-  // ampleur : |terme(p)| ≈ 5 % par an de la valeur initiale de la cible
-  const cibleAmpleur = 0.05 * (Math.abs(B.x0) || 1);
+  // ampleur : |équation(p)| ≈ 5 % par an de la valeur initiale de la grandeur ; ≈ 1 pour une intermédiaire
+  const cibleAmpleur = inter ? 1 : 0.05 * (Math.abs(B.x0) || 1);
   let value = 1;
   const f1 = f(1), f2 = f(2);
   if (isFinite(f1) && isFinite(f2) && Math.abs(f2 - f1) > 1e-12 * (1 + Math.abs(f1))) {
@@ -182,7 +191,8 @@ export function calibrate(ctx) {
     value = deuxChiffres(value);
   }
   const max = rond(4 * value);
-  const label = R?.r === "apport" ? `${R.s > 0 ? "Apport" : "Prélèvement"} constant (${cible})`
-    : boucle ? `Paramètre de la boucle (${cible})` : `Effet (${source} → ${cible})`;
+  const label = R?.r === "apport" ? (inter ? `Constante (${cible})` : `${R.s > 0 ? "Apport" : "Prélèvement"} constant (${cible})`)
+    : source ? (inter ? `Coefficient de ${nomDe(source)} (${cible})` : `Effet (${nomDe(source)} → ${cible})`)
+    : `Paramètre (${cible})`;
   return fin({ label, value, min: 0, max, step: rond(max / 400) });
 }

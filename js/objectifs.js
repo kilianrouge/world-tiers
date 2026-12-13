@@ -3,8 +3,7 @@
 // Modèle visé (Hubbert de base) :
 //   dC/dt = r C (1 - C/(k A R)),  dR/dt = -C/A + régénération,  dA/dt = a A.
 
-import { simulate, parseLink, setExpr, loopOf } from "./model.js";
-import { refs } from "./expr.js";
+import { simulate, setEquation, utilise } from "./model.js";
 
 const i = (t) => Math.round(t / 0.5); // indice d'un instant (pas de sortie : 0,5 an)
 
@@ -15,28 +14,32 @@ function lire(m, res) {
   const C = serie("C"), R = serie("R"), A = serie("A");
   let ip = 0;
   if (C) for (let j = 0; j < C.length; j++) if (C[j] > C[ip]) ip = j;
-  // une brique intervient-elle dans l'équation d'une autre (directement ou reliée à une flèche) ?
+  // une brique intervient-elle dans l'équation d'une autre, directement ou par une variable intermédiaire ?
   const agitSur = (src, cible) => {
-    const s = node(src)?.id, c = node(cible)?.id;
+    const s = node(src)?.id, c = m.nodes.find((n) => n.lib === cible);
     if (!s || !c) return false;
-    return m.links.some((L) => !L.toLink && L.to === c && refs(parseLink(m, L).e).some((r) => r.id === s));
+    const vus = new Set();
+    const atteint = (n) => {
+      if (vus.has(n.id)) return false;
+      vus.add(n.id);
+      if (utilise(m, n, s)) return true;
+      return m.nodes.some((x) => x.kind === "aux" && utilise(m, n, x.id) && atteint(x));
+    };
+    return atteint(c);
   };
-  const boucle = (lib) => {
-    const n = node(lib), L = n && loopOf(m, n.id);
-    return !!L && !!parseLink(m, L).e && !parseLink(m, L).err;
-  };
+  // une grandeur figure-t-elle dans sa propre équation (croissance, régénération) ?
+  const boucle = (lib) => !!node(lib) && agitSur(lib, lib);
   return { m, t: res.t, C, R, A, ip, tp: res.t[ip], Cmax: C ? C[ip] : 0, agitSur, boucle, node };
 }
 
 const fin = (x) => x[x.length - 1];
 const stable = (x) => Math.abs(fin(x) - x[i(150)]) <= 0.05 * Math.abs(fin(x));
 
-/** Le pic de C sans progrès technique (même modèle, boucle de A annulée). */
+/** Le pic de C sans progrès technique (même modèle, A constante). */
 function sansProgres(m) {
   const c = JSON.parse(JSON.stringify(m));
   const A = c.nodes.find((n) => n.lib === "A");
-  const L = A && loopOf(c, A.id);
-  if (L) setExpr(c, L, "0");
+  if (A) setEquation(c, A, "0");
   return lire(c, simulate(c));
 }
 

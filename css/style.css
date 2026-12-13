@@ -107,14 +107,17 @@ h1, h2, h3, p { margin: 0; }
 /* ---------- schéma ---------- */
 .node.var .shape { fill: var(--surface); stroke: var(--petrole); stroke-width: 1.8; }
 .node.stock .shape { fill: var(--petrole); }
-.node.param .shape { fill: var(--ocre-fond); stroke: var(--ocre-bord); stroke-width: 1.2; }
+/* variable intermédiaire : une formule, pas une accumulation : contour fin en tirets */
+.node.aux .shape { fill: var(--surface); stroke: var(--petrole); stroke-width: 1.3; stroke-dasharray: 5 3; }
+.node.invalide .shape { stroke: var(--brique); stroke-width: 2; }
+.node.stock.invalide .shape { fill: var(--brique); }
 .node .ring { fill: none; stroke: var(--petrole); stroke-width: 1.5; stroke-opacity: .45; }
 .node.target .ring { stroke-opacity: .8; stroke-dasharray: 4 3; }
 .node .sym { font-family: var(--math); font-style: italic; pointer-events: none; }
 .node .sym .sub { font-family: KaTeX_Main, serif; font-style: normal; }
 .node.var .sym { fill: var(--petrole-fonce); }
 .node.stock .sym { fill: #fff; }
-.node.param .sym { fill: var(--ocre-encre); }
+.node.aux .sym { fill: var(--petrole-fonce); }
 .node .nom { font-family: var(--police); font-size: 12px; fill: var(--texte-2); pointer-events: none; }
 .node.selected .nom { fill: var(--texte); }
 
@@ -129,7 +132,9 @@ h1, h2, h3, p { margin: 0; }
 .link.selected .stroke { stroke: var(--petrole); stroke-width: 2.2; }
 .tip.pos { fill: #46585C; }
 .tip.neg { fill: var(--brique); }
-.tip.mod { fill: var(--ocre); }
+/* flèche disponible mais pas encore utilisée dans l'équation de la cible */
+.link.inutile .stroke { stroke: var(--texte-3); stroke-dasharray: 3 4; }
+.tip.inutile { fill: var(--texte-3); }
 .tip.sel { fill: var(--petrole); }
 .badge-t {
   font-family: var(--police); font-size: 17px; font-weight: 500; fill: #46585C; pointer-events: none;
@@ -266,8 +271,7 @@ input[type=range]::-moz-range-thumb { width: 11px; height: 11px; border-radius: 
 .type-ico .ico { width: 22px; height: 22px; }
 .type-ico.stock, .type-ico.var { color: var(--petrole); }
 .type-ico.stock .ico rect { fill: var(--petrole); }
-.type-ico.param { color: var(--ocre); }
-.type-ico.param .ico rect { fill: var(--ocre-fond); }
+.type-ico.aux { color: var(--petrole); }
 .type-nom { font-weight: 500; font-size: 13.5px; margin-top: 4px; }
 .type-aide { font-size: 12px; color: var(--texte-2); line-height: 1.35; }
 
@@ -281,7 +285,7 @@ input[type=range]::-moz-range-thumb { width: 11px; height: 11px; border-radius: 
 .lib-sym { height: 32px; display: grid; place-items: center; font-size: 15px; border-radius: 6px; }
 .lib-sym.stock { background: var(--petrole); color: #fff; }
 .lib-sym.var { border: 1.5px solid var(--petrole); border-radius: 16px; width: 32px; justify-self: center; color: var(--petrole-fonce); }
-.lib-sym.param { background: var(--ocre-fond); border: 1px solid var(--ocre-bord); border-radius: 16px; color: var(--ocre-encre); }
+.lib-sym.aux { border: 1.3px dashed var(--petrole); border-radius: 16px; color: var(--petrole-fonce); }
 .lib-texte { display: grid; min-width: 0; }
 .lib-texte b { font-weight: 500; }
 .lib-texte span { font-size: 12.5px; color: var(--texte-2); }
@@ -311,14 +315,34 @@ input[type=range]::-moz-range-thumb { width: 11px; height: 11px; border-radius: 
   .type-nom { margin-top: 0; }
 }
 
-/* ---------- éditeur du terme d'une flèche ---------- */
-.link.invalide .stroke { stroke: var(--brique); stroke-dasharray: 2 4; }
+/* ---------- éditeur de l'équation d'une brique ---------- */
 .editeur { padding-top: 4px; }
-.saisie-boite { position: relative; }
-.saisie { width: 100%; height: 38px; padding: 0 10px; border: 1px solid var(--bord); border-radius: 7px; font: 15px/1 var(--police); letter-spacing: .02em; background: var(--surface); }
+/* dC/dt = à gauche de la saisie, comme on l'écrit */
+.eq-ligne { display: flex; align-items: center; gap: 8px; }
+.eq-tete { flex: none; font-size: 15px; }
+.saisie-boite { position: relative; flex: 1; min-width: 0; }
+/* l'équation mise en forme ; un clic la remet en texte */
+.eq-rendu { display: none; width: 100%; min-height: 38px; padding: 4px 10px; align-items: center; text-align: left;
+  border: 1px solid var(--bord); border-radius: 7px; background: var(--surface); cursor: text; font-size: 15px; color: var(--texte); }
+.eq-rendu:hover { border-color: var(--petrole); }
+.saisie-boite.rendue .eq-rendu { display: flex; }
+.saisie-boite.rendue .saisie, .saisie-boite.rendue .saisie-calque { display: none; }
+/* la saisie est transparente ; le calque dessous montre le même texte, coloré :
+   grandeurs en pétrole, paramètres en ocre */
+.saisie, .saisie-calque { width: 100%; height: 38px; padding: 0 10px; border: 1px solid transparent; border-radius: 7px;
+  font: 15px/36px var(--police); letter-spacing: .02em; white-space: pre; }
+.saisie { position: relative; z-index: 1; border-color: var(--bord); background: transparent; color: transparent; caret-color: var(--texte); }
+.saisie::selection { background: #06646E33; color: transparent; }
+.saisie-calque { position: absolute; inset: 0; overflow: hidden; background: var(--surface); color: var(--texte); pointer-events: none; }
+.saisie-calque .grandeur { color: var(--petrole-fonce); font-weight: 600; }
+.saisie-calque .param { color: #8A6D0B; font-weight: 500; }
+.saisie-calque .fonction { color: var(--texte-2); }
+.saisie-calque .horslien, .saisie-calque .inconnu { color: var(--brique); text-decoration: underline wavy; text-decoration-thickness: 1px; }
 .saisie:focus { outline: none; border-color: var(--petrole); box-shadow: 0 0 0 2px #06646E22; }
-.saisie.invalide, .saisie.invalide:focus { border-color: var(--brique); background: var(--brique-fond); box-shadow: 0 0 0 2px #A9452D22; color: var(--brique); }
-#saisie-note:empty { display: none; }
+.saisie.invalide, .saisie.invalide:focus { border-color: var(--brique); box-shadow: 0 0 0 2px #A9452D22; }
+.saisie.invalide + .saisie-calque, .saisie-boite:has(.saisie.invalide) .saisie-calque { background: var(--brique-fond); }
+#saisie-note:empty, #alerte-modele:empty { display: none; }
+.graphe[hidden] { display: none; }
 .completion { position: absolute; left: 0; right: 0; top: 42px; z-index: 5; margin: 0; padding: 4px; list-style: none; background: var(--surface); border: 1px solid var(--bord); border-radius: 7px; }
 .completion[hidden] { display: none; }
 .completion li { padding: 6px 8px; border-radius: 5px; cursor: pointer; font-size: 14px; }
@@ -326,6 +350,9 @@ input[type=range]::-moz-range-thumb { width: 11px; height: 11px; border-radius: 
 .symboles { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 4px; }
 .puce-sym { height: 28px; padding: 0 10px; border: 1px solid var(--bord); border-radius: 6px; background: var(--surface); cursor: pointer; font: 13px var(--police); }
 .puce-sym:hover { border-color: var(--petrole); }
+.puce-sym.grandeur { color: var(--petrole-fonce); font-weight: 600; border-color: #06646E40; }
+.puce-sym.param { color: #8A6D0B; border-color: var(--ocre-bord); background: var(--ocre-fond); }
+.symboles .etiquette { width: 100%; margin-top: 4px; }
 
 /* ---------- étape (mode guidé) ---------- */
 .mission {
@@ -358,3 +385,5 @@ input[type=range]::-moz-range-thumb { width: 11px; height: 11px; border-radius: 
 .mission.reussie { animation: reussite .7s ease-out; }
 @keyframes reussite { from { box-shadow: 0 0 0 0 rgba(6, 100, 110, .35); } to { box-shadow: 0 0 0 12px rgba(6, 100, 110, 0); } }
 @media (prefers-reduced-motion: reduce) { .mission.reussie { animation: none; } }
+.etiquette .sous { font-weight: 400; color: var(--texte-3); }
+.dialogue > .btn.lien { margin: 10px 0 0; }

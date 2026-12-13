@@ -1,9 +1,10 @@
 // World⅓ : assemblage de l'interface.
 
 import { LIB } from "./library.js";
-import { simulate, addNode, addLink, getNode, getLink, linkKind, removeNode, removeLink,
-  equations, systemTex, fmtNum, initialModel, loopOf, VERSION, parseLink, setExpr, linkVocabulary, usedParams, syncParams } from "./model.js";
-import { NOMS_FONCTIONS } from "./expr.js";
+import { simulate, addNode, addLink, getNode, getLink, removeNode, removeLink, equations, systemTex, fmtNum,
+  initialModel, VERSION, parseNode, setEquation, nodeVocabulary, usedParams, syncParams, polarites, enCouleur,
+  reserves, estEtat, utilise, migrer } from "./model.js";
+import { NOMS_FONCTIONS, surligner, toTex } from "./expr.js";
 import { MISSIONS, ETOILES, evaluer, silhouette } from "./objectifs.js";
 import { createCanvas } from "./canvas.js";
 import { drawChart } from "./chart.js";
@@ -34,9 +35,9 @@ const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&l
 
 const TYPES = {
   stock: { nom: "Stock", aide: "S'accumule au fil du temps : une ressource, un capital." },
-  var: { nom: "Variable", aide: "Croît d'elle-même ou suit d'autres grandeurs : une consommation, un prix." },
+  var: { nom: "Variable", aide: "Évolue selon son équation : une consommation, une efficacité." },
+  aux: { nom: "Variable intermédiaire", aide: "Une formule qui aide à lire le modèle : une pression, une part, un prix." },
 };
-const KINDS = { boucle: "Boucle", terme: "Flèche vers un stock", facteur: "Flèche vers une variable", modulation: "Brique reliée à une flèche" };
 
 
 // ---------- état ----------
@@ -64,6 +65,9 @@ function load() {
   try {
     const m = JSON.parse(localStorage.getItem(KEY));
     if (m?.v === VERSION && Array.isArray(m.nodes)) { syncParams(m); return m; }
+    // un modèle de la version précédente (un terme par flèche) : ses termes deviennent des équations
+    const ancien = migrer(JSON.parse(localStorage.getItem("world-tiers:modele:v5")));
+    if (ancien) { setTimeout(() => toast("Votre modèle a été repris : les termes des flèches forment maintenant l'équation de chaque brique.", 5000), 300); return ancien; }
   } catch { /* stockage indisponible */ }
   return initialModel();
 }
@@ -73,8 +77,7 @@ const snapshot = () => {
   if (S.hist.length > 80) S.hist.shift();
   S.fut = [];
 };
-const kindsOf = (m) => Object.fromEntries(m.links.map((L) => [L.id, linkKind(m, L)]));
-const renderCanvas = () => cv.render(S.m, S.sel, kindsOf(S.m), new Set(S.res?.bad ?? []));
+const renderCanvas = () => cv.render(S.m, S.sel, { ...polarites(S.m), bad: new Set(S.res?.bad ?? []) });
 
 function recompute() {
   try { S.res = simulate(S.m); S.err = null; } catch (e) { S.res = null; S.err = e.message; }
@@ -196,7 +199,7 @@ function setMode(mode) {
 
 const CONSIGNES = {
   select: "",
-  link: "Tirez d'une brique à une autre · revenez dessus : boucle · lâchez sur une flèche : son symbole y devient disponible",
+  link: "Tirez d'une brique A vers une brique B : A devient disponible dans l'équation de B · revenez sur A : une boucle, A dans sa propre équation",
 };
 let consigneTimer = null;
 function setTool(t) {
@@ -223,24 +226,18 @@ function annoncerParams(avant) {
 }
 
 function onLink(spec) {
-  const before = JSON.stringify(S.m), avant = autoKeys();
+  const before = JSON.stringify(S.m);
   const r = addLink(S.m, spec);
-  if (r.err) { toast(r.err); return; }
+  if (r.err) { toast(r.err, 3500); return; }
   S.hist.push(before);
   S.fut = [];
-  S.sel = { type: "link", id: spec.toLink ?? r.link.id };
-  const A = getNode(S.m, spec.from), B = spec.to && getNode(S.m, spec.to);
-  // Une flèche A → B s'ajoute à la croissance de B : pour la freiner, A doit être reliée à la boucle de B.
-  const conseil = B && spec.from !== spec.to && loopOf(S.m, B.id)
-    ? `Cette flèche s'ajoute à la boucle de ${B.nom.toLowerCase()}. Pour que ${A.nom.toLowerCase()} freine sa croissance, tirez plutôt un lien de ${A.nom.toLowerCase()} jusqu'à la boucle.`
-    : null;
-  if (conseil) { annoncerParams(avant); toast(conseil, 6000); }
-  else if (!annoncerParams(avant) && spec.toLink) {
-    const T = getLink(S.m, spec.toLink);
-    toast(`${A.nom} : symbole disponible dans le terme de ${T.from === T.to ? "la boucle" : "la flèche"}.`);
-  }
+  const A = getNode(S.m, spec.from), B = getNode(S.m, spec.to);
+  // on ouvre l'équation de la cible : c'est là que la source sert
+  S.sel = { type: "node", id: B.id };
+  toast(A.id === B.id ? `${A.nom} est disponible dans sa propre équation.` : `${A.nom} est disponible dans l'équation de ${B.nom.toLowerCase()}.`, 3000);
   S.ghost = null;
   refresh();
+  setTimeout(ouvrirSaisie, 30);
 }
 
 function deleteSelection() {
@@ -302,24 +299,26 @@ function placeNode(k, custom, at) {
 const dialogHead = (titre) => `<header class="dialogue-tete"><h2>${titre}</h2>
   <button type="button" class="icone-btn" data-close aria-label="Fermer">${icone("croix")}</button></header>`;
 
-function openAddDialog(at = null) {
-  if (S.mode === "guide") return openLibraryDialog(at);
-  const sug = suggestions();
+// inter : seulement une variable intermédiaire (proposée aussi en mode guidé)
+function openAddDialog(at = null, inter = false) {
+  if (S.mode === "guide" && !inter) return openLibraryDialog(at);
+  const sug = inter ? [] : suggestions();
+  const types = inter ? { aux: TYPES.aux } : TYPES;
   const f = openSheet(`<form class="dialogue" id="form-ajout" autocomplete="off" novalidate>
-    ${dialogHead("Nouvelle brique")}
+    ${dialogHead(inter ? "Nouvelle variable intermédiaire" : "Nouvelle brique")}
     ${sug.length ? `<div class="suggestions"><span class="etiquette">Bibliothèque</span>${sug.map((k) =>
       `<button type="button" class="puce" data-sug="${k}">${tex(LIB[k].tex)}<span>${LIB[k].nom}</span></button>`).join("")}</div>` : ""}
     <div class="champs">
-      <label class="champ"><span class="etiquette">Nom</span><input name="nom" required placeholder="ex. Pollution"></label>
+      <label class="champ"><span class="etiquette">Nom</span><input name="nom" required placeholder="${inter ? "ex. Pression sur la ressource" : "ex. Pollution"}"></label>
       <label class="champ champ-sym"><span class="etiquette">Symbole</span>
         <span class="sym-saisie"><input name="tex" required placeholder="ex. P, Pop, η" spellcheck="false"><span class="apercu" aria-hidden="true"></span></span></label>
     </div>
-    <fieldset class="types"><legend class="etiquette">Type</legend>
-      ${Object.entries(TYPES).map(([k, T]) => `<label class="type-carte">
-        <input type="radio" name="kind" value="${k}" ${k === "stock" ? "checked" : ""}>
+    <fieldset class="types"${inter ? " hidden" : ""}><legend class="etiquette">Type</legend>
+      ${Object.entries(types).map(([k, T]) => `<label class="type-carte">
+        <input type="radio" name="kind" value="${k}" ${k === (inter ? "aux" : "stock") ? "checked" : ""}>
         <span class="type-ico ${k}">${icone(k)}</span><span class="type-nom">${T.nom}</span><span class="type-aide">${T.aide}</span></label>`).join("")}
     </fieldset>
-    <p class="note" id="note-ajout"></p>
+    <p class="note" id="note-ajout">${inter ? TYPES.aux.aide : ""}</p>
     <footer class="dialogue-pied">
       <button type="button" class="btn" data-close>Annuler</button>
       <button type="submit" class="btn principal">Ajouter</button>
@@ -336,7 +335,7 @@ function openAddDialog(at = null) {
     $(".apercu", form).innerHTML = sym.value.trim() ? tex(normTex(sym.value)) : "";
     $$("[data-sug]", form).forEach((b) => b.setAttribute("aria-pressed", b.dataset.sug === k));
     const note = $("#note-ajout");
-    note.textContent = k ? `De la bibliothèque : ${LIB[k].desc.toLowerCase().replace(/\.$/, "")}.` : "";
+    note.textContent = k ? `De la bibliothèque : ${LIB[k].desc.toLowerCase().replace(/\.$/, "")}.` : inter ? TYPES.aux.aide : "";
     note.classList.remove("erreur");
   };
   $$("[data-sug]", form).forEach((b) => b.addEventListener("click", () => {
@@ -363,7 +362,7 @@ function openAddDialog(at = null) {
       return fail("Symbole : des lettres et des chiffres, éventuellement un indice : P, Pop, CO2, E_p, η.");
     if (S.m.nodes.some((x) => sameTex(x.tex, t))) return fail("Ce symbole est déjà utilisé.");
     if (Object.entries(S.m.params).some(([k, p]) => k.startsWith("p:") && sameTex(p.tex, t)))
-      return fail("Ce symbole est déjà un paramètre d'une flèche.");
+      return fail("Ce symbole est déjà un paramètre.");
     const k = libChoice();
     placeNode(k, k ? null : { nom: n, tex: t, kind: form.elements.kind.value }, at);
   });
@@ -380,11 +379,13 @@ function openLibraryDialog(at) {
         <span class="lib-texte"><b>${LIB[k].nom}</b><span>${LIB[k].desc}</span></span>
         <span class="lib-type">${TYPES[LIB[k].kind].nom}</span></label>`).join("")}</div>`
       : `<p class="note">Toute la bibliothèque est déjà sur le schéma.${modeImpose ? "" : " En mode libre, vous pouvez créer vos propres briques."}</p>`}
+    <button type="button" class="btn lien" data-inter>Ou créer une variable intermédiaire…</button>
     <footer class="dialogue-pied">
       <button type="button" class="btn" data-close>Annuler</button>
       ${sug.length ? `<button type="submit" class="btn principal">Ajouter</button>` : ""}
     </footer></form>`);
   const form = $("#form-ajout", f);
+  $("[data-inter]", form).addEventListener("click", () => openAddDialog(at, true));
   setTimeout(() => $("input:checked", form)?.focus(), 30);
   form.addEventListener("submit", (e) => {
     e.preventDefault();
@@ -399,8 +400,7 @@ function chartNode() {
   if (!S.sel || !S.res) return null;
   if (S.sel.type === "node") return getNode(S.m, S.sel.id) ?? null;
   const L = getLink(S.m, S.sel.id);
-  if (!L) return null;
-  return getNode(S.m, L.toLink ? getLink(S.m, L.toLink)?.to : L.to) ?? null;
+  return L ? getNode(S.m, L.to) ?? null : null;
 }
 
 function slider(pid) {
@@ -414,7 +414,6 @@ function slider(pid) {
   </div>`;
 }
 
-const eqBlock = (id) => `<div class="equations">${equations(S.m, id).map((e) => `<div class="eq">${tex(e, true)}</div>`).join("")}</div>`;
 const section = (titre, html) => (html ? `<section class="bloc"><h3>${titre}</h3>${html}</section>` : "");
 const graphBlock = () => `<div class="graphe" id="graphe"></div>
   <p class="legende-fantome"${S.ghost ? "" : " hidden"}><i class="tiret"></i>avant le changement</p>`;
@@ -428,57 +427,90 @@ function headerHtml(titre, sous) {
 }
 
 function panelHtml() {
-  if (S.err) return `<p class="note erreur">${S.err}</p>`;
+  // une erreur de tout le modèle (intermédiaires en cercle, calcul qui diverge) : on la montre,
+  // l'équation reste à corriger ; la note suit la saisie (voir alerteModele)
+  const alerte = `<p class="note erreur" id="alerte-modele">${esc(S.err ?? "")}</p>`;
   if (S.sel.type === "node") {
     const n = getNode(S.m, S.sel.id);
     const h = headerHtml(`${tex(n.tex)} <span class="nom">${esc(n.nom)}</span>`, TYPES[n.kind]?.nom ?? "");
-    return h + graphBlock() + eqBlock(n.id);
+    return h + alerte + graphBlock() + editorHtml(n);
   }
+  if (S.err) return alerte;
   const L = getLink(S.m, S.sel.id);
-  const kind = linkKind(S.m, L);
-  const A = getNode(S.m, L.from);
-  const B = getNode(S.m, L.toLink ? getLink(S.m, L.toLink).to : L.to);
-  const titre = kind === "boucle" ? `Boucle sur ${tex(A.tex)}`
-    : kind === "modulation" ? `${tex(A.tex)} sur la boucle de ${tex(B.tex)}`
-    : `${tex(A.tex)} → ${tex(B.tex)}`;
-  let h = headerHtml(titre, KINDS[kind]);
-  if (kind === "modulation") {
-    const T = getLink(S.m, L.toLink);
-    return h + `<p class="note">Le symbole ${tex(A.tex)} est disponible dans le terme de cette flèche.</p>
-      <button class="btn" data-ouvrir="${T.id}">Écrire le terme</button>`;
-  }
-  return h + editorHtml(L);
+  const A = getNode(S.m, L.from), B = getNode(S.m, L.to);
+  const sert = utilise(S.m, B, A.id);
+  const dans = A.id === B.id ? "sa propre équation" : `l'équation de ${esc(B.nom.toLowerCase())}`;
+  return headerHtml(A.id === B.id ? `${tex(A.tex)} ↻` : `${tex(A.tex)} → ${tex(B.tex)}`, A.id === B.id ? "Boucle" : "Flèche")
+    + `<p class="note">${sert ? `${tex(A.tex)} intervient dans ${dans}.`
+      : `${tex(A.tex)} est disponible dans ${dans}, mais n'y figure pas encore.`}</p>
+      <button class="btn" data-ouvrir="${B.id}">Écrire l'équation de ${esc(B.nom.toLowerCase())}</button>`;
 }
 
-// ---------- éditeur du terme d'une flèche ----------
+// ---------- éditeur de l'équation d'une brique ----------
 
-function editorHtml(L) {
-  const voc = linkVocabulary(S.m, L);
-  const err = parseLink(S.m, L).err;
+// Le membre de gauche : dC/dt = pour ce qui évolue, P = pour une variable intermédiaire.
+const gauche = (n) => tex(estEtat(n) ? `\\dfrac{d${enCouleur({ tex: n.tex, ref: { id: n.id } })}}{dt} =` : `${enCouleur({ tex: n.tex, ref: { id: n.id } })} =`);
+const calque = (n, texte) => surligner(texte, nodeVocabulary(S.m, n), { reserves: reserves(S.m) })
+  .map((x) => (x.classe ? `<span class="${x.classe}">${esc(x.texte)}</span>` : esc(x.texte))).join("");
+
+// L'équation mise en forme, si elle est correcte et non vide (sinon on reste en texte).
+const rendu = (n) => { const { e, err } = parseNode(S.m, n); return !err && e ? tex(toTex(e, enCouleur)) : ""; };
+
+function editorHtml(n) {
+  const voc = nodeVocabulary(S.m, n).filter((v) => !v.cache && !v.discret);
+  const err = parseNode(S.m, n).err;
+  const r = rendu(n);
+  const puces = (liste, cls) => liste.map((v) => `<button type="button" class="puce-sym ${cls}" data-nom="${esc(v.nom)}">${esc(v.nom)}</button>`).join("");
+  const grandeurs = voc.filter((v) => v.ref.id && !v.ref.pid), params = voc.filter((v) => v.ref.pid);
   return `<section class="bloc editeur">
-    <div class="saisie-boite">
-      <input id="saisie" class="saisie${err ? " invalide" : ""}" value="${esc(L.expr)}" spellcheck="false" autocomplete="off"
-        aria-label="Terme de la flèche" aria-invalid="${!!err}">
+    <div class="eq-ligne"><span class="eq-tete">${gauche(n)}</span>
+    <div class="saisie-boite${r ? " rendue" : ""}">
+      <button type="button" class="eq-rendu" aria-label="Modifier l'équation" title="Cliquer pour modifier">${r}</button>
+      <input id="saisie" class="saisie${err ? " invalide" : ""}" value="${esc(n.expr ?? "")}" spellcheck="false" autocomplete="off"
+        aria-label="${estEtat(n) ? `Équation de ${esc(n.nom)}` : `Formule de ${esc(n.nom)}`}" aria-invalid="${!!err}"
+        placeholder="${estEtat(n) ? "ex. r C  ou  r C \\left(1 - \\dfrac{C}{k R}\\right)" : "ex. C/(k R)"}">
+      <div class="saisie-calque" aria-hidden="true">${calque(n, n.expr ?? "")}</div>
       <ul class="completion" id="completion" role="listbox" hidden></ul>
-    </div>
+    </div></div>
     <p class="note erreur" id="saisie-note">${esc(err ?? "")}</p>
-    <div class="symboles">${voc.filter((v) => !v.cache && !v.discret).map((v) => `<button type="button" class="puce-sym" data-nom="${esc(v.nom)}">${esc(v.nom)}</button>`).join("")}</div>
+    <div class="symboles">
+      <span class="etiquette">Grandeurs${entreesNote(n)}</span>${puces(grandeurs, "grandeur")}
+      ${params.length ? `<span class="etiquette">Paramètres</span>${puces(params, "param")}` : ""}
+    </div>
+    <p class="note">Un nom nouveau (k, R_max, η…) devient un paramètre, réglable en bas.</p>
   </section>`;
 }
+// l'équation de la brique sélectionnée, prête à être modifiée
+const ouvrirSaisie = () => { const r = $(".saisie-boite.rendue .eq-rendu"); if (r) r.click(); else $("#saisie")?.focus(); };
+// pour en avoir d'autres, une flèche
+const entreesNote = (n) => ` <span class="sous">· ${n.kind === "aux" ? "une flèche" : "une flèche ou une boucle"} vers ${esc(n.nom.toLowerCase())} en ajoute</span>`;
 
 let annonceTimer = null, avantFrappe = null;
 function bindEditor(panel) {
   const inp = $("#saisie", panel);
   if (!inp) return;
-  const L = getLink(S.m, S.sel.id);
-  const voc = linkVocabulary(S.m, L);
-  const liste = $("#completion", panel);
+  const n = getNode(S.m, S.sel.id);
+  const voc = nodeVocabulary(S.m, n);
+  const liste = $("#completion", panel), cq = $(".saisie-calque", panel);
+  const boite = $(".saisie-boite", panel), affiche = $(".eq-rendu", panel);
   let touched = false, choix = 0;
+  const caler = () => { cq.scrollLeft = inp.scrollLeft; };
+  // mise en forme <-> texte : un clic sur l'équation la rend modifiable ; on la quitte, elle se remet en forme
+  const enTexte = () => { boite.classList.toggle("rendue", false); inp.focus(); caler(); };
+  const enForme = () => {
+    const r = rendu(n);
+    if (!r) return;
+    affiche.innerHTML = r;
+    boite.classList.toggle("rendue", true);
+  };
+  affiche.addEventListener("click", () => { enTexte(); inp.setSelectionRange(inp.value.length, inp.value.length); });
 
   const appliquer = () => {
     if (!touched) { snapshot(); touched = true; }
     const avant = autoKeys();
-    setExpr(S.m, L, inp.value);
+    setEquation(S.m, n, inp.value);
+    cq.innerHTML = calque(n, inp.value);
+    caler();
     const apres = autoKeys();
     if (apres.length !== avant.length || apres.some((k) => !avant.includes(k))) {
       clearTimeout(annonceTimer);
@@ -487,16 +519,19 @@ function bindEditor(panel) {
       avantFrappe ??= avant;
       renderParams();
     }
-    const { err } = parseLink(S.m, L);
+    const { err } = parseNode(S.m, n);
     inp.classList.toggle("invalide", !!err);
     inp.setAttribute("aria-invalid", !!err);
     $("#saisie-note", panel).textContent = err ?? "";
     recompute();
     renderCanvas();
+    alerteModele();
+    drawCurrentChart();
     $("#btn-annuler").disabled = false;
     save();
   };
   const inserer = (texte) => {
+    boite.classList.toggle("rendue", false);
     const a = inp.selectionStart ?? inp.value.length, b = inp.selectionEnd ?? a;
     const avant = inp.value.slice(0, a), apres = inp.value.slice(b);
     const sep = avant && !/[\s(]$/.test(avant) ? " " : "";
@@ -507,7 +542,7 @@ function bindEditor(panel) {
     appliquer();
   };
 
-  // autocomplétion des symboles de la flèche
+  // autocomplétion des symboles de l'équation
   const motCourant = () => {
     const a = inp.selectionStart ?? inp.value.length;
     const avant = inp.value.slice(0, a);
@@ -536,9 +571,14 @@ function bindEditor(panel) {
     appliquer();
   };
   inp.addEventListener("input", () => { choix = 0; montrer(); appliquer(); });
-  inp.addEventListener("blur", () => setTimeout(() => { liste.hidden = true; }, 100));
+  inp.addEventListener("scroll", caler);
+  inp.addEventListener("keyup", caler);
+  inp.addEventListener("blur", () => setTimeout(() => {
+    liste.hidden = true;
+    if (document.activeElement !== inp) enForme();
+  }, 100));
   inp.addEventListener("keydown", (e) => {
-    if (liste.hidden) return;
+    if (liste.hidden) { if (e.key === "Enter") { e.preventDefault(); inp.blur(); } return; }
     const p = propositions();
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
@@ -547,12 +587,23 @@ function bindEditor(panel) {
     } else if ((e.key === "Enter" || e.key === "Tab") && p[choix]) { e.preventDefault(); accepter(p[choix]); }
     else if (e.key === "Escape") { e.stopPropagation(); liste.hidden = true; }
   });
-  $$(".puce-sym", panel).forEach((b) => b.addEventListener("click", () => inserer(b.dataset.nom)));
+  $$(".puce-sym", panel).forEach((b) => {
+    b.addEventListener("mousedown", (e) => e.preventDefault()); // la saisie garde le focus
+    b.addEventListener("click", () => inserer(b.dataset.nom));
+  });
+}
+
+// la note d'erreur du modèle et le graphique, qui s'excluent
+function alerteModele() {
+  const a = $("#alerte-modele"), g = $("#graphe");
+  if (a) a.textContent = S.err ?? "";
+  if (g) g.hidden = !!S.err;
 }
 
 function drawCurrentChart() {
   const host = $("#graphe");
   const n = chartNode();
+  alerteModele();
   if (!host || !n || !S.res) return;
   drawChart(host, { t: S.res.t, y: S.res.series[n.id], ghost: S.ghost, log: false });
   const lg = $(".legende-fantome");
@@ -633,7 +684,7 @@ function bindSliders(root) {
 function bindPanel(panel) {
   bindSliders(panel);
   bindEditor(panel);
-  $$("[data-ouvrir]", panel).forEach((b) => b.addEventListener("click", () => select({ type: "link", id: b.dataset.ouvrir })));
+  $$("[data-ouvrir]", panel).forEach((b) => b.addEventListener("click", () => { select({ type: "node", id: b.dataset.ouvrir }); ouvrirSaisie(); }));
   $('[data-act="supprimer"]', panel)?.addEventListener("click", deleteSelection);
   $('[data-act="fermer"]', panel)?.addEventListener("click", () => select(null));
 }
@@ -650,7 +701,7 @@ function openSheet(html) {
 const closeSheet = () => { $("#feuille").hidden = true; $("#feuille").innerHTML = ""; };
 
 function openEquations() {
-  const { lines, params } = systemTex(S.m);
+  const { lines, params } = systemTex(S.m, enCouleur);
   const doc = latexDocument(S.m);
   const f = openSheet(`<div class="dialogue">
     ${dialogHead("Équations du modèle")}

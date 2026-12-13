@@ -6,13 +6,16 @@ Pas de parcours imposé : les élèves explorent, l'enseignant donne des conseil
 Trois outils, dans la barre au-dessus du schéma :
 
 - **flèche** (V) : sélectionner, déplacer une brique, déplacer la vue ;
-- **crayon** (L) : tirer un lien d'une brique à une autre (revenir sur la brique : boucle ; lâcher sur une flèche : son symbole devient disponible dans le terme de la flèche) ;
+- **crayon** (L) : tirer une flèche d'une brique A à une brique B : A devient disponible dans l'équation de B ;
+  revenir sur la brique de départ trace une boucle : A devient disponible dans sa propre équation ;
 - **+** (A) : ajouter une brique. En mode **guidé**, on choisit dans la bibliothèque (la brique suivante est proposée) ;
-  en mode **libre**, on peut aussi créer sa brique (nom, symbole, type : stock ou variable).
+  en mode **libre**, on peut aussi créer sa brique (nom, symbole, type : stock, variable ou variable intermédiaire).
+  Dans les deux modes, on peut créer une **variable intermédiaire** (P = C/(k R), « la pression sur la ressource ») :
+  une formule recalculée à chaque instant, qui aide à lire le modèle sans rien ajouter à sa dynamique.
 
 En bas à gauche, l'icône des curseurs (P) affiche ou masque tous les paramètres.
 
-Il n'y a pas de brique « paramètre » : les paramètres naissent des termes des flèches (voir plus bas).
+Il n'y a pas de brique « paramètre » : les paramètres naissent des équations (voir plus bas).
 
 L'enseignant peut imposer le mode dans le lien : `?mode=guide` ou `?mode=libre`.
 Application statique (HTML, CSS, JavaScript sans compilation), pensée pour les master classes :
@@ -41,8 +44,8 @@ npm test
 | Fichier | Rôle |
 |---|---|
 | `js/solver.js` | intégrateur Dormand-Prince 5(4) à pas adaptatif |
-| `js/model.js` | grammaire (stocks, variables, flèches, paramètres automatiques), simulation, équations LaTeX |
-| `js/library.js` | bibliothèque : briques, relations usuelles entre elles, paramètres connus |
+| `js/model.js` | grammaire (stocks, variables, intermédiaires, flèches, équations, paramètres automatiques), simulation, signes, équations LaTeX |
+| `js/library.js` | bibliothèque : briques et leur taux propre |
 | `js/calibrage.js` | valeur, plage et légende d'un paramètre nouveau |
 | `js/canvas.js` | schéma interactif : outils sélection et lien |
 | `js/icones.js` | icônes de l'interface |
@@ -57,33 +60,41 @@ l'app sera servie à `https://kilianrouge.github.io/world-tiers/`.
 
 KaTeX et la police Fira Sans sont chargés depuis jsDelivr.
 
-## Terme d'une flèche
+## Équation d'une brique
 
-Chaque flèche apporte un terme à l'équation différentielle de sa cible (dX/dt = somme des termes).
-On l'écrit au clavier dans le panneau de la flèche (« r R (1 - R/R_max) », « -C », « R ») ;
-l'autocomplétion propose les briques reliées à la flèche. Opérateurs : + - * / ^ ** . ( ) [ ],
-multiplication implicite (espace), fonctions exp, ln, log10, sqrt, abs, sin, cos, tan, arcsin, arccos, arctan, sinh, cosh, tanh, floor, ceil, min(a, b, …), max(a, b, …), constante pi. La barre devient rouge si le terme est invalide.
+Les flèches ne portent rien : elles disent qui est disponible où. L'équation s'écrit au niveau de la brique,
+dans son panneau : « dC/dt = r C (1 - C/(k R)) » pour un stock ou une variable, « P = C/(k R) » pour une
+variable intermédiaire. Elle s'affiche mise en forme (grandeurs en pétrole, paramètres en ocre) ; un clic
+la remet en texte, Entrée ou un clic ailleurs la remet en forme.
+
+On peut taper en texte simple ou en LaTeX (`r C \left(1 - \dfrac{C}{k R}\right) + \frac{C}{R}\frac{dR}{dt}`,
+`\cdot`, `R_{max}`, `\eta`, `\sqrt{…}`, `0{,}05`). Opérateurs : + - * / ^ ** . ( ) [ ],
+multiplication implicite (espace), fonctions exp, ln, log10, sqrt, abs, sin, cos, tan, arcsin, arccos, arctan, sinh, cosh, tanh, floor, ceil, min(a, b, …), max(a, b, …), constante pi.
+L'autocomplétion et les pastilles proposent les grandeurs disponibles (les briques d'où part une flèche vers
+celle-ci, elle-même si elle a sa boucle, leurs valeurs initiales X_0 et leurs dérivées dX/dt) et les paramètres.
+Le nom d'une brique non reliée est refusé, avec le geste à faire (« tracez une flèche de ressource vers consommation »).
+
+Les signes des flèches et des boucles sont lus dans les équations : celui de l'effet de la source sur
+l'équation de la cible au départ (pour `C/R dR/dt`, celui du coefficient de dR/dt). Une flèche dont la cible
+n'utilise pas encore la source est en pointillé ; une brique dont l'équation est incorrecte est en rouge.
+Les modèles et liens enregistrés avant (un terme par flèche) sont repris : les termes forment les équations.
 
 ## Paramètres automatiques
 
-Tracer une flèche propose un terme « paramètre × source », et crée le paramètre :
-- entre briques de la bibliothèque, la relation usuelle : C → R : `-C`, boucle sur C : `r C`,
-  boucle sur R : `g R` ; aucune forme toute faite (freins, rétroactions) : l'élève les écrit ;
-- sinon `g_X X` pour une boucle, `a_XY X` pour une flèche X → Y.
-
-Tout nom nouveau tapé dans un terme (une lettre ou un mot grec, avec un indice éventuel : `k`, `R_max`, `Rmax`, `gamma`, `η`)
+Aucune équation n'est écrite d'avance : l'élève tape `r C`, `-C`…
+Tout nom nouveau tapé dans une équation (une lettre ou un mot grec, avec un indice éventuel : `k`, `R_max`, `Rmax`, `gamma`, `η`)
 devient un paramètre, ajouté à la barre des curseurs avec une valeur, une plage et une légende déduites de sa
-**place dans le terme**, jamais de sa lettre (`js/calibrage.js`) :
-- facteur du terme, `p C` : taux de croissance (variable), de régénération (stock), de dépréciation (`-p R`),
-  au taux propre de la brique pour sa boucle (C : 15 %, R : 8 %, A : 3 %) ; sur une flèche A → B : effet de A sur B ;
+**place dans l'équation**, jamais de sa lettre (`js/calibrage.js`) :
+- facteur de la grandeur elle-même, `p C` dans dC/dt : taux de croissance (variable), de régénération (stock),
+  de dépréciation (`-p R`), au taux propre de la brique (C : 15 %, R : 8 %, A : 3 %) ;
+  facteur d'une autre grandeur, `p R` dans dC/dt : effet de R sur C (dans une intermédiaire : coefficient) ;
 - `X/p` dans un frein, ou `(p - X)` : capacité du milieu (stock, = sa valeur intacte) ou niveau de saturation (variable, 30 ×) ;
 - `X/(p Y)` : plafond de X en part de Y (part du stock extractible chaque année, 5 % pour C et R) ;
 - `X/(X + p)` : seuil de demi-saturation ; `X^p` : élasticité ; `X/p` seul : délai ; `p` seul : apport constant ;
-- sinon : la valeur qui donne au terme, au départ, une ampleur de 5 % par an de sa cible.
+- sinon : la valeur qui donne au terme, au départ, une ampleur de 5 % par an de la grandeur.
 
-Si l'élève déplace un paramètre dans le terme, sa légende suit ; sa valeur aussi, tant qu'il n'a pas bougé son curseur.
-Un paramètre qu'aucun terme n'utilise plus disparaît, sauf si on a bougé son curseur.
-Le nom d'une brique non reliée à la flèche reste refusé (« C n'est pas relié à cette flèche »).
+Si l'élève déplace un paramètre dans l'équation, sa légende suit ; sa valeur aussi, tant qu'il n'a pas bougé son curseur.
+Un paramètre qu'aucune équation n'utilise plus disparaît, sauf si on a bougé son curseur.
 
 ## Parcours (mode guidé)
 
@@ -91,11 +102,11 @@ En mode guidé, une carte propose une suite d'étapes, validées automatiquement
 (`js/objectifs.js`). L'élève voit l'étape et la silhouette de la courbe visée, sans indice.
 Modèle visé (Hubbert de base) : dC/dt = r C (1 − C/(k A R)), dR/dt = −C/A + régénération, dA/dt = a A.
 
-1. Faire croître la consommation (boucle sur C : `r C`)
-2. Faire puiser la consommation dans une ressource (C → R : `-C`)
-3. Limiter l'extraction à ce que permet le stock (R reliée à la boucle de C : `r C (1 - C/(k R))`)
+1. Faire croître la consommation (boucle sur C, dC/dt = `r C`)
+2. Faire puiser la consommation dans une ressource (C → R, dR/dt = `-C`)
+3. Limiter l'extraction à ce que permet le stock (R → C, dC/dt = `r C (1 - C/(k R))`, ou P = `C/(k R)` puis `r C (1 - P)`)
 4. Obtenir un pic puis un effondrement
-5. Rendre la ressource renouvelable (C₀ = 0, R₀ = 100 : `g R` s'emballe, l'élève introduit `R_max`)
+5. Rendre la ressource renouvelable (boucle sur R ; C₀ = 0, R₀ = 100 : `g R - C` s'emballe, l'élève introduit `R_max`)
 6. Stabiliser la consommation
 7. Ajouter le progrès technique (efficacité A : capacité `k A R`, ressource utilisée `C/A`)
 

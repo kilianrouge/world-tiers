@@ -21,7 +21,7 @@ const P = {
   telecharger: '<path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/>',
   stock: '<rect x="3.5" y="6.5" width="17" height="11" rx="3"/>',
   var: '<circle cx="12" cy="12" r="7.5"/>',
-  param: '<rect x="3" y="8.5" width="18" height="7" rx="3.5"/>',
+  aux: '<rect x="3" y="8.5" width="18" height="7" rx="3.5" stroke-dasharray="3 2.2"/>',
 };
 
 export const icone = (nom, cls = "") =>

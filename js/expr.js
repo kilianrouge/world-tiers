@@ -1,7 +1,7 @@
-// Expressions saisies au clavier sur une flèche : « r R (1 - R/R_max) », « -C », « g C ».
-// Les noms connus sont les briques reliées à la flèche et les paramètres déjà créés ; un nom nouveau
-// (une lettre, un mot grec, avec un indice éventuel : k, R_max, gamma) devient un nouveau paramètre.
-// La multiplication peut être implicite (« gC » = g × C).
+// Équations saisies au clavier pour une grandeur : « r C (1 - C/(k R)) », « -C », « g R (1 - R/R_max) ».
+// Les noms connus sont la grandeur elle-même, les briques dont une flèche arrive sur elle et les
+// paramètres déjà créés ; un nom nouveau (une lettre, un mot grec, avec un indice éventuel : k, R_max,
+// gamma) devient un nouveau paramètre. La multiplication peut être implicite (« gC » = g × C).
 
 const GREC = { alpha: "α", beta: "β", gamma: "γ", delta: "δ", epsilon: "ε", eta: "η", theta: "θ", kappa: "κ",
   lambda: "λ", mu: "μ", pi: "π", rho: "ρ", sigma: "σ", tau: "τ", phi: "φ", chi: "χ", psi: "ψ", omega: "ω",
@@ -81,14 +81,63 @@ function nomNouveau(src, i) {
   return { nom: base + (sub ? `_${sub}` : ""), tex: tex + indice(sub), len: len + (m ? m[0].length : 0), grec: tex !== base };
 }
 
-function tokenize(src, voc, { nouveaux = false, reserves = new Set() } = {}) {
+// ---------- Saisie en LaTeX ----------
+// \dfrac{C}{k R}, \left( … \right), \cdot, R_{max}, \eta, \sqrt{…}, \exp, {,} : traduits dans la saisie usuelle.
+
+/** La saisie ressemble-t-elle à du LaTeX ? */
+export const estLatex = (src) => /\\[A-Za-z,;!: ]|[{}]/.test(src ?? "");
+
+// le groupe {…} qui commence en i (accolades imbriquées) : [contenu, position après]
+function groupe(s, i) {
+  while (s[i] === " ") i++;
+  if (s[i] !== "{") return s[i] ? [s[i], i + 1] : ["", i]; // \frac12 : un seul caractère
+  let n = 0;
+  for (let j = i; j < s.length; j++) {
+    if (s[j] === "{") n++;
+    else if (s[j] === "}" && --n === 0) return [s.slice(i + 1, j), j + 1];
+  }
+  return [s.slice(i + 1), s.length];
+}
+
+export function deLatex(src) {
+  let s = src.replace(/\{,\}/g, ",");
+  let n = 0;
+  for (const c of s) { n += c === "{" ? 1 : c === "}" ? -1 : 0; if (n < 0) break; }
+  if (n > 0) throw new Error("Accolade non fermée.");
+  if (n < 0) throw new Error("Accolade fermante en trop.");
+  // fractions, de l'intérieur vers l'extérieur ; \frac{dR}{dt} reste une dérivée
+  const FRAC = /\\[dtc]?frac(?![A-Za-z])/;
+  for (let m; (m = s.match(FRAC)); ) {
+    const [a, i1] = groupe(s, m.index + m[0].length);
+    const [b, i2] = groupe(s, i1);
+    const num = a.replace(/\s+/g, ""), den = b.replace(/\s+/g, "");
+    const der = /^d(?!t$)[\p{L}\\][\p{L}\d_{}\\]*$/u.test(num) && den === "dt";
+    s = s.slice(0, m.index) + (der ? ` ${num}/dt ` : ` (${a})/(${b}) `) + s.slice(i2);
+  }
+  s = s
+    .replace(/\\(left|right|bigg?|Bigg?)\s*([()[\]|.])/g, (_, __, c) => (c === "." ? "" : c === "[" ? "(" : c === "]" ? ")" : c))
+    .replace(/\\(left|right)\\([{}])/g, (_, __, c) => (c === "{" ? "(" : ")"))
+    .replace(/\\(cdot|times|ast)(?![A-Za-z])/g, " * ")
+    .replace(/\\div(?![A-Za-z])/g, " / ")
+    .replace(/\\(mathrm|mathit|text|textrm|operatorname|mathbf)\s*\{([^{}]*)\}/g, "$2")
+    .replace(/\\([,;:! ]|quad|qquad)/g, " ")
+    .replace(/_\s*\{([^{}]*)\}/g, (_, x) => "_" + x.replace(/[\s\\]/g, ""))
+    .replace(/\\([A-Za-z]+)/g, " $1")
+    .replace(/\{/g, "(").replace(/\}/g, ")");
+  return s;
+}
+
+// tolerant : ne lève jamais d'erreur (pour colorer la saisie) ; les noms inconnus deviennent des jetons
+// « inconnu » ou « horslien » (brique existante mais non reliée). pasRelie(nom) : le message d'erreur.
+function tokenize(src, voc, { nouveaux = false, reserves = new Set(), tolerant = false,
+  pasRelie = (w) => `« ${w} » n'est pas relié à cette équation.` } = {}) {
+  if (estLatex(src)) src = deLatex(src);
   const names = voc.flatMap((v) => v.alias.map((a) => ({ a, v }))).sort((x, y) => y.a.length - x.a.length);
   const toks = [];
-  // esp : le jeton suit un espace (C/kR colle k R au dénominateur, C/R dR/dt les sépare)
-  let esp = false;
+  // esp : le jeton suit un espace (C/kR colle k R au dénominateur, C/R dR/dt les sépare) ; deb : sa position
+  let esp = false, i = 0;
   const ajouter = toks.push.bind(toks);
-  toks.push = (t) => { t.esp = esp; esp = false; return ajouter(t); };
-  let i = 0;
+  toks.push = (t) => { t.esp = esp; t.deb = i; esp = false; return ajouter(t); };
   while (i < src.length) {
     const c = src[i];
     if (/\s/.test(c)) { i++; esp = true; continue; }
@@ -104,10 +153,12 @@ function tokenize(src, voc, { nouveaux = false, reserves = new Set() } = {}) {
       i++; continue;
     }
     const hit = names.find((n) => src.startsWith(n.a, i));
-    const nonRelie = (w) => new Error(`« ${w} » n'est pas relié à cette flèche.`);
+    const nonRelie = (w) => new Error(pasRelie(w));
     const nouveau = (nv) => {
-      if (reserves.has(nv.nom) || reserves.has(nv.nom.replace(/_/g, ""))) throw nonRelie(nv.nom);
-      toks.push({ t: "new", nom: nv.nom, tex: nv.tex });
+      if (reserves.has(nv.nom) || reserves.has(nv.nom.replace(/_/g, ""))) {
+        if (!tolerant) throw nonRelie(nv.nom);
+        toks.push({ t: "horslien", nom: nv.nom });
+      } else toks.push({ t: "new", nom: nv.nom, tex: nv.tex });
       i += nv.len;
     };
     // « Rmax » sans brique R_max : R_max (et non R × max)
@@ -122,14 +173,39 @@ function tokenize(src, voc, { nouveaux = false, reserves = new Set() } = {}) {
     if (hit && !(nv && nv.len > hit.a.length && (nv.nom.includes("_") || nv.grec))) { toks.push({ t: "sym", v: hit.v }); i += hit.a.length; continue; }
     if (nv) { nouveau(nv); continue; }
     const word = src.slice(i).match(/^[\p{L}_][\p{L}\d_]*/u)?.[0] ?? c;
-    throw nonRelie(word);
+    if (!tolerant) throw nonRelie(word);
+    toks.push({ t: reserves.has(word) ? "horslien" : "inconnu", nom: word });
+    i += word.length;
   }
   return toks;
 }
 
+/**
+ * La saisie découpée pour la colorer : [{ texte, classe }], classe : « grandeur », « param »,
+ * « fonction », « horslien », « inconnu » ou « » (nombres, opérateurs, espaces).
+ */
+export function surligner(src, voc, { reserves } = {}) {
+  if (estLatex(src)) return [{ texte: src, classe: "" }]; // LaTeX : affiché mis en forme une fois la saisie quittée
+  const toks = tokenize(src, voc, { nouveaux: true, reserves, tolerant: true });
+  const classe = (t) => t.t === "sym" ? (t.v.ref.pid ? "param" : "grandeur") : t.t === "new" ? "param"
+    : t.t === "fn" || t.t === "cst" ? "fonction" : t.t === "horslien" || t.t === "inconnu" ? t.t : "";
+  const out = [];
+  let pos = 0;
+  toks.forEach((t, k) => {
+    if (t.deb > pos) out.push({ texte: src.slice(pos, t.deb), classe: "" });
+    const fin = k + 1 < toks.length ? toks[k + 1].deb : src.length;
+    const texte = src.slice(t.deb, fin), corps = texte.replace(/\s+$/, "");
+    out.push({ texte: corps, classe: classe(t) });
+    if (corps.length < texte.length) out.push({ texte: texte.slice(corps.length), classe: "" });
+    pos = fin;
+  });
+  if (pos < src.length) out.push({ texte: src.slice(pos), classe: "" });
+  return out;
+}
+
 /** Analyse une expression ; lève une erreur en français si elle est incorrecte. */
-export function parse(src, voc, { holes = false, nouveaux = false, reserves } = {}) {
-  const toks = tokenize(src, voc, { nouveaux, reserves });
+export function parse(src, voc, { holes = false, nouveaux = false, reserves, pasRelie } = {}) {
+  const toks = tokenize(src, voc, { nouveaux, reserves, pasRelie });
   if (!toks.length) return null;
   let i = 0, nHoles = 0;
   const peek = () => toks[i];
@@ -241,27 +317,27 @@ export function refs(e, out = []) {
 const fmt = (v) => String(v).replace(".", "{,}");
 const strip = (e) => (e.t === "par" ? e.a : e);
 
-/** LaTeX d'une expression analysée. */
-export function toTex(e) {
+/** LaTeX d'une expression analysée. st(sym) : le LaTeX d'un symbole (pour colorer grandeurs et paramètres). */
+export function toTex(e, st = null) {
   switch (e.t) {
     case "num": return fmt(e.v);
     case "hole": return `\\htmlData{case=${e.k}}{\\boxed{\\phantom{R}}}`;
-    case "sym": return e.tex;
-    case "fn": return FONCTIONS[e.f].tex(e.args.map((a) => toTex(a)));
+    case "sym": return st ? st(e) : e.tex;
+    case "fn": return FONCTIONS[e.f].tex(e.args.map((a) => toTex(a, st)));
     case "cst": return CONSTANTES[e.c].tex;
-    case "par": return `\\left(${toTex(e.a)}\\right)`;
-    case "neg": return `-${toTex(e.a)}`;
-    case "add": return `${toTex(e.a)} + ${toTex(e.b)}`;
-    case "sub": return `${toTex(e.a)} - ${toTex(e.b)}`;
+    case "par": return `\\left(${toTex(e.a, st)}\\right)`;
+    case "neg": return `-${toTex(e.a, st)}`;
+    case "add": return `${toTex(e.a, st)} + ${toTex(e.b, st)}`;
+    case "sub": return `${toTex(e.a, st)} - ${toTex(e.b, st)}`;
     case "div":
       // « r R (…) ?/(? + ?) » se lit r R (…) · ?/(? + ?) : la fraction ne prend que le dernier facteur
-      if (e.a.t === "mul" && e.a.imp) return `${toTex(e.a.a)}\\,\\frac{${toTex(strip(e.a.b))}}{${toTex(strip(e.b))}}`;
-      if (strip(e.a).t === "neg") return `-\\frac{${toTex(strip(strip(e.a).a))}}{${toTex(strip(e.b))}}`; // −C²/R, pas (−C²)/R
-      return `\\frac{${toTex(strip(e.a))}}{${toTex(strip(e.b))}}`;
-    case "pow": return `{${toTex(e.a)}}^{${toTex(strip(e.b))}}`;
+      if (e.a.t === "mul" && e.a.imp) return `${toTex(e.a.a, st)}\\,\\frac{${toTex(strip(e.a.b), st)}}{${toTex(strip(e.b), st)}}`;
+      if (strip(e.a).t === "neg") return `-\\frac{${toTex(strip(strip(e.a).a), st)}}{${toTex(strip(e.b), st)}}`; // −C²/R, pas (−C²)/R
+      return `\\frac{${toTex(strip(e.a), st)}}{${toTex(strip(e.b), st)}}`;
+    case "pow": return `{${toTex(e.a, st)}}^{${toTex(strip(e.b), st)}}`;
     case "mul": {
-      const b = toTex(e.b);
-      return e.b.t === "num" || e.b.t === "neg" ? `${toTex(e.a)} \\times ${b}` : `${toTex(e.a)}\\,${b}`;
+      const b = toTex(e.b, st);
+      return e.b.t === "num" || e.b.t === "neg" ? `${toTex(e.a, st)} \\times ${b}` : `${toTex(e.a, st)}\\,${b}`;
     }
   }
   return "";
@@ -287,3 +363,14 @@ export function toFn(e) {
 
 /** Le terme est-il négatif en tête (« -C ») ? Sert au signe dessiné sur la flèche. */
 export const leadingMinus = (e) => !!e && (e.t === "neg" || (["mul", "div", "add", "sub"].includes(e.t) && leadingMinus(e.a)));
+
+/** Les termes additifs d'une expression, avec leur signe : « r C - C/A » → [r C, +1], [C/A, -1]. */
+export function additifs(e, s = 1, out = []) {
+  if (!e) return out;
+  if (e.t === "par") return additifs(e.a, s, out);
+  if (e.t === "add") { additifs(e.a, s, out); additifs(e.b, s, out); }
+  else if (e.t === "sub") { additifs(e.a, s, out); additifs(e.b, -s, out); }
+  else if (e.t === "neg") additifs(e.a, -s, out);
+  else out.push({ e, s });
+  return out;
+}

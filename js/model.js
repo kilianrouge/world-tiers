@@ -1,22 +1,24 @@
 // La grammaire de World⅓.
 //
-// Deux briques : stock et variable. Elles évoluent selon une équation différentielle :
-// dX/dt = somme des termes apportés par les flèches. Une flèche vers X (ou une boucle sur X)
-// porte un terme, écrit au clavier (« g C », « -C », « r R (1 - R/R_max) ») avec les briques
-// reliées à la flèche (sa source, sa cible, ce qu'on a relié à la flèche) et des paramètres.
-// Les paramètres ne sont pas des briques : tout nom nouveau dans un terme en crée un, calibré
-// et légendé automatiquement (calibrage.js) ; il disparaît quand plus aucun terme ne l'utilise.
+// Trois briques :
+//   - stock et variable : elles évoluent selon une équation différentielle dX/dt = …, écrite au clavier ;
+//   - variable intermédiaire : définie par une formule Y = …, recalculée à chaque instant ; elle aide
+//     à lire le modèle (P = C/(k R), « la pression sur la ressource ») sans rien ajouter à la dynamique.
+// Une flèche A → B ne porte rien : elle rend A (et sa valeur initiale A_0, et dA/dt) disponible
+// dans l'équation de B. Une boucle A → A rend A disponible dans sa propre équation (r C : la croissance).
+// Les paramètres ne sont pas des briques : tout nom nouveau dans une équation en crée un, calibré
+// et légendé d'après sa place dans l'équation (calibrage.js) ; il disparaît quand plus rien ne l'utilise.
 // Règle : une grandeur (stock ou variable) ne devient jamais négative (termes négatifs × X/(X+h)).
 
-import { LIB, RELATIONS } from "./library.js";
+import { LIB } from "./library.js";
 import { integrate } from "./solver.js";
 import { calibrate } from "./calibrage.js";
-import { vocabulary, parse, toTex, toFn, refs, symboles, leadingMinus, plainName } from "./expr.js";
+import { vocabulary, parse, toTex, toFn, refs, symboles, plainName, additifs } from "./expr.js";
 
 export const T_END = 200;
 export const DT_OUT = 0.5;
-export const VERSION = 5;
-const AUTO = "p:"; // préfixe des paramètres nés d'un terme : p:g, p:R_max
+export const VERSION = 6;
+const AUTO = "p:"; // préfixe des paramètres nés d'une équation : p:g, p:R_max
 
 // ---------- Construction ----------
 
@@ -26,6 +28,7 @@ export function newModel() {
 
 export const getNode = (m, id) => m.nodes.find((n) => n.id === id);
 export const getLink = (m, id) => m.links.find((l) => l.id === id);
+export const estEtat = (n) => n.kind === "stock" || n.kind === "var";
 
 function mkParam(m, id, tpl) {
   m.params[id] = {
@@ -40,7 +43,7 @@ export function customTemplate({ nom, tex, kind }) {
   const z = tex.includes("_") ? `{${tex}}_0` : `${tex}_0`; // pas de double indice : {K_1}_0
   const t = { kind, tex, nom, desc: "Brique créée par vous.", pos: null };
   if (kind === "var") t.base = { tex: z, label: `${nom} initial(e)`, value: 1, min: 0, max: 10, step: 0.05 };
-  else t.init = { tex: z, label: `${nom} initial(e)`, value: 100, min: 0, max: 1000, step: 5 };
+  if (kind === "stock") t.init = { tex: z, label: `${nom} initial(e)`, value: 100, min: 0, max: 1000, step: 5 };
   return t;
 }
 
@@ -55,7 +58,7 @@ export function addNode(m, key, x, y, custom = null) {
     for (let k = 2; getNode(m, id) || LIB[id]; k++) id = `${root}${k}`;
   } else if (getNode(m, key)) return null;
   const n = { id, lib: custom ? null : key, kind: L.kind, tex: L.tex, nom: L.nom,
-    x: x ?? L.pos?.[0] ?? 0, y: y ?? L.pos?.[1] ?? 0, params: {} };
+    x: x ?? L.pos?.[0] ?? 0, y: y ?? L.pos?.[1] ?? 0, params: {}, expr: "" };
   if (L.kind === "var") n.params.base = mkParam(m, `${id}.base`, L.base);
   if (L.kind === "stock") n.params.init = mkParam(m, `${id}.init`, L.init);
   m.nodes.push(n);
@@ -69,174 +72,163 @@ export function initialModel() {
   return m;
 }
 
-/** Supprime une flèche, et les flèches posées sur elle. */
 export function removeLink(m, id) {
-  if (!getLink(m, id)) return;
-  for (const M of m.links.filter((M) => M.toLink === id)) removeLink(m, M.id);
   m.links = m.links.filter((x) => x.id !== id);
   syncParams(m);
 }
 
-/** Supprime un nœud et toutes les flèches qui le touchent. */
+/** Supprime une brique et toutes les flèches qui la touchent. */
 export function removeNode(m, id) {
   const n = getNode(m, id);
   if (!n) return;
-  for (const L of m.links.filter((L) => L.from === id || L.to === id)) removeLink(m, L.id);
+  m.links = m.links.filter((L) => L.from !== id && L.to !== id);
   for (const pid of Object.values(n.params)) delete m.params[pid];
   m.nodes = m.nodes.filter((x) => x.id !== id);
   syncParams(m);
 }
 
-export function linkKind(m, L) {
-  if (L.toLink) return "modulation";
-  if (L.from === L.to) return "boucle";
-  return getNode(m, L.to).kind === "stock" ? "terme" : "facteur";
-}
-
-export const loopOf = (m, id) => m.links.find((L) => !L.toLink && L.from === id && L.to === id);
+/** Les briques dont une flèche arrive sur id. */
+export const entrees = (m, id) => m.links.filter((L) => L.to === id).map((L) => L.from);
 
 /** Renvoie un message d'erreur (en français) si la flèche est impossible, sinon null. */
 export function checkLink(m, spec) {
   const A = getNode(m, spec.from);
   if (!A) return "Commencez la flèche sur une brique.";
-  if (spec.toLink) {
-    const T = getLink(m, spec.toLink);
-    if (!T) return "Flèche introuvable.";
-    if (T.toLink) return "On relie une brique à une flèche, pas à une flèche déjà posée sur une autre.";
-    if (T.from === A.id || T.to === A.id) return `${A.nom} est déjà au bout de cette flèche : son symbole est disponible.`;
-    if (m.links.some((L) => L.from === A.id && L.toLink === T.id)) return "Cette brique est déjà reliée à cette flèche.";
-    return null;
-  }
   const B = getNode(m, spec.to);
-  if (!B) return "Terminez la flèche sur une brique ou sur une flèche.";
-  if (m.links.some((L) => !L.toLink && L.from === A.id && L.to === B.id)) return "Cette flèche existe déjà.";
+  if (!B) return "Terminez la flèche sur une brique.";
+  if (A.id === B.id && !estEtat(A)) return "Une variable intermédiaire ne peut pas dépendre d'elle-même.";
+  if (m.links.some((L) => L.from === A.id && L.to === B.id)) return "Cette flèche existe déjà.";
   return null;
-}
-
-const name = (m, id) => plainName(getNode(m, id).tex);
-
-/** Le terme proposé à la création d'une flèche (modifiable ensuite) : « paramètre × source ». */
-// Entre briques de la bibliothèque, la relation usuelle (g C, -C…) ; sinon g_X X (boucle) ou a_XY X.
-function defaultExpr(m, L) {
-  const A = getNode(m, L.from), B = getNode(m, L.to);
-  const rel = A.lib && B.lib && RELATIONS[`${A.lib}>${B.lib}`];
-  if (rel) return rel;
-  const court = (n) => plainName(n.tex).replace(/_/g, "");
-  return L.from === L.to ? `g_${court(A)} ${name(m, A.id)}` : `a_${court(A)}${court(B)} ${name(m, A.id)}`;
 }
 
 export function addLink(m, spec) {
   const err = checkLink(m, spec);
   if (err) return { err };
-  const id = `L${m.seq++}`;
-  const L = { id, from: spec.from, to: spec.to ?? null, toLink: spec.toLink ?? null, sign: 1, expr: "" };
+  const L = { id: `L${m.seq++}`, from: spec.from, to: spec.to };
   m.links.push(L);
-  if (!L.toLink) setExpr(m, L, spec.expr ?? defaultExpr(m, L));
+  syncParams(m); // une équation qui attendait cette flèche devient lisible : ses paramètres naissent
   return { link: L };
 }
 
-// ---------- Termes ----------
+// ---------- Équations ----------
 
-/** Le vocabulaire d'une flèche : source, cible, briques reliées, paramètres ; dérivées. */
-// La cible n'est jamais proposée (comprise si on la tape) ; la source et les briques reliées le sont ;
-// les paramètres du terme sont proposés, les autres seulement par l'autocomplétion (discret).
-export function linkVocabulary(m, L) {
-  const ids = [L.from, ...m.links.filter((M) => M.toLink === L.id).map((M) => M.from), L.to];
-  const uniq = [...new Set(ids)].map((id) => getNode(m, id)).filter(Boolean);
-  // chaque grandeur vient avec sa valeur initiale (R_0, C_0), qu'on peut taper
-  const syms = uniq.flatMap((n) => {
-    const p0 = n.params.init ?? n.params.base;
-    return [{ id: n.id, tex: n.tex }, ...(p0 && m.params[p0] ? [{ id: n.id, pid: p0, tex: m.params[p0].tex }] : [])];
+const valeurInitiale = (m, n) => m.params[n.params.init ?? n.params.base]?.value ?? 1;
+
+/**
+ * Le vocabulaire de l'équation de n : les briques dont une flèche arrive sur n (n lui-même s'il a
+ * sa boucle), leurs valeurs initiales et leurs dérivées, les paramètres.
+ * Les paramètres absents de l'équation ne sont proposés que par l'autocomplétion (discret).
+ */
+export function nodeVocabulary(m, n) {
+  const ent = entrees(m, n.id);
+  const ids = [...new Set([...(ent.includes(n.id) ? [n.id] : []), ...ent])];
+  const uniq = ids.map((id) => getNode(m, id)).filter(Boolean);
+  const syms = uniq.flatMap((x) => {
+    const p0 = x.params.init ?? x.params.base;
+    return [{ id: x.id, tex: x.tex }, ...(p0 && m.params[p0] ? [{ id: x.id, pid: p0, tex: m.params[p0].tex }] : [])];
   });
   const autos = Object.keys(m.params).filter((k) => k.startsWith(AUTO));
-  const voc = vocabulary([...syms, ...autos.map((pid) => ({ pid, tex: m.params[pid].tex }))], uniq.map((n) => n.id));
-  const cible = L.to !== L.from ? L.to : null;
-  const deCible = (v) => v.ref.id === cible || v.ref.der === cible || (v.ref.pid && v.ref.pid.startsWith(`${cible}.`));
-  const duTerme = new Set(autos.filter((pid) => ecritDans(L.expr, pid)));
-  for (const v of voc) {
-    if (cible && deCible(v)) v.cache = true;
-    if (v.ref.pid?.startsWith(AUTO) && !duTerme.has(v.ref.pid)) v.discret = true;
-  }
+  const ders = uniq.filter((x) => estEtat(x) && x.id !== n.id).map((x) => x.id);
+  const voc = vocabulary([...syms, ...autos.map((pid) => ({ pid, tex: m.params[pid].tex }))], ders);
+  const ecrits = new Set(autos.filter((pid) => ecritDans(n.expr, pid)));
+  for (const v of voc) if (v.ref.pid?.startsWith(AUTO) && !ecrits.has(v.ref.pid)) v.discret = true;
   return voc;
 }
 
-/** Le nom du paramètre figure-t-il, écrit en toutes lettres, dans le texte du terme ? */
+/** Le nom du paramètre figure-t-il, écrit en toutes lettres, dans le texte de l'équation ? */
 const ecritDans = (expr, pid) =>
   new RegExp(`(^|[^\\p{L}\\d_])${pid.slice(AUTO.length).replace(/_/g, "_?")}(?![\\p{L}\\d_])`, "u").test(expr ?? "");
 
-/** Les noms réservés aux briques (et à leurs valeurs initiales) : jamais pris pour un paramètre nouveau. */
-function reserves(m) {
+/**
+ * Les noms réservés aux briques (et à leurs valeurs initiales) : jamais pris pour un paramètre nouveau.
+ * Ceux de la bibliothèque le restent même hors du schéma : une équation qui cite R, une fois R supprimée,
+ * devient incorrecte au lieu de faire de R un paramètre.
+ */
+const nomsDe = (tex, t0) => [tex, t0].filter(Boolean).flatMap((t) => [plainName(t), plainName(t).replace(/_/g, "")]);
+export function reserves(m) {
   const out = new Set();
-  for (const n of m.nodes) {
-    const p0 = m.params[n.params.init ?? n.params.base];
-    for (const t of [n.tex, p0?.tex].filter(Boolean)) { const s = plainName(t); out.add(s); out.add(s.replace(/_/g, "")); }
-  }
+  for (const n of m.nodes) nomsDe(n.tex, m.params[n.params.init ?? n.params.base]?.tex).forEach((x) => out.add(x));
+  for (const L of Object.values(LIB)) nomsDe(L.tex, (L.init ?? L.base)?.tex).forEach((x) => out.add(x));
   return out;
 }
 
-/** Analyse le terme d'une flèche : { e } (null si vide) ou { err }. Les noms nouveaux y sont des paramètres. */
-export function parseLink(m, L) {
-  try { return { e: parse(L.expr ?? "", linkVocabulary(m, L), { nouveaux: true, reserves: reserves(m) }) }; }
-  catch (x) { return { err: x.message }; }
+/** Le message quand on tape le nom d'une brique qui n'est pas reliée à n. */
+function pasRelie(m, n) {
+  return (w) => {
+    const B = m.nodes.find((x) => nomsDe(x.tex, m.params[x.params.init ?? x.params.base]?.tex).includes(w));
+    if (!B) {
+      const L = Object.values(LIB).find((x) => nomsDe(x.tex, (x.init ?? x.base)?.tex).includes(w));
+      return L ? `« ${w} » (${L.nom.toLowerCase()}) n'est pas dans le schéma.` : `« ${w} » : nom inconnu.`;
+    }
+    if (B.id === n.id) return estEtat(n)
+      ? `« ${w} » n'est pas disponible dans sa propre équation : tracez une boucle de ${n.nom.toLowerCase()} sur elle-même.`
+      : "Une variable intermédiaire ne peut pas s'utiliser elle-même.";
+    return `« ${w} » n'est pas relié à ${n.nom.toLowerCase()} : tracez une flèche de ${B.nom.toLowerCase()} vers ${n.nom.toLowerCase()}.`;
+  };
 }
 
-export function setExpr(m, L, text) {
-  L.expr = text;
-  syncParams(m, L);
-  const { e } = parseLink(m, L);
-  L.sign = leadingMinus(e) ? -1 : 1;
+/** Analyse l'équation d'une brique : { e } (null si vide) ou { err }. Les noms nouveaux y sont des paramètres. */
+export function parseNode(m, n) {
+  try {
+    return { e: parse(n.expr ?? "", nodeVocabulary(m, n), { nouveaux: true, reserves: reserves(m), pasRelie: pasRelie(m, n) }) };
+  } catch (x) { return { err: x.message }; }
+}
+
+export function setEquation(m, n, text) {
+  n.expr = text;
+  syncParams(m, n);
+}
+
+/** L'équation de n fait-elle intervenir la brique id ? */
+export function utilise(m, n, id) {
+  const { e } = parseNode(m, n);
+  return refs(e).some((r) => r.id === id || r.der === id);
 }
 
 // ---------- Paramètres automatiques ----------
 
-const valeurInitiale = (m, n) => m.params[n.params.init ?? n.params.base]?.value ?? 1;
-
-/** Les paramètres automatiques utilisés par au moins un terme. */
+/** Les paramètres automatiques utilisés par au moins une équation. */
 export function usedParams(m) {
   const used = new Set();
-  for (const L of m.links) {
-    if (L.toLink) continue;
-    for (const r of refs(parseLink(m, L).e)) if (r.pid?.startsWith(AUTO)) used.add(r.pid);
-  }
+  for (const n of m.nodes) for (const r of refs(parseNode(m, n).e)) if (r.pid?.startsWith(AUTO)) used.add(r.pid);
   return used;
 }
 
 /**
- * Crée les paramètres des noms nouveaux et retire ceux qu'aucun terme n'utilise plus (sauf si l'élève
- * a bougé leur curseur). Légende et valeur suivent la place du paramètre dans son terme (calibrage.js) :
- * si l'élève le déplace (b R devient R/(b C)), la légende suit ; la valeur aussi, tant qu'il n'y a pas touché.
+ * Crée les paramètres des noms nouveaux et retire ceux qu'aucune équation n'utilise plus (sauf si l'élève
+ * a bougé leur curseur). Légende et valeur suivent la place du paramètre dans l'équation (calibrage.js) :
+ * si l'élève le déplace, la légende suit ; la valeur aussi, tant qu'il n'y a pas touché.
  */
-export function syncParams(m, Lfirst = null) {
+export function syncParams(m, nFirst = null) {
   const noeuds = {};
   for (const n of m.nodes) {
     const lib = n.lib && LIB[n.lib], ref = lib && (lib.init ?? lib.base)?.value;
-    noeuds[n.id] = { nom: n.nom, kind: n.kind, x0: valeurInitiale(m, n), ref };
+    noeuds[n.id] = { nom: n.nom, kind: n.kind, x0: estEtat(n) ? valeurInitiale(m, n) : null, ref };
   }
-  const links = m.links.filter((L) => !L.toLink);
-  if (Lfirst) links.sort((a, b) => (b === Lfirst) - (a === Lfirst));
+  const nodes = [...m.nodes];
+  if (nFirst) nodes.sort((a, b) => (b === nFirst) - (a === nFirst));
   const vus = new Set();
-  for (const L of links) {
-    const { e } = parseLink(m, L);
+  for (const B of nodes) {
+    const { e } = parseNode(m, B);
     if (!e) continue;
     for (const s of symboles(e)) {
       const pid = s.ref?.pid;
       if (!pid?.startsWith(AUTO) || vus.has(pid)) continue;
       vus.add(pid);
-      const A = getNode(m, L.from), B = getNode(m, L.to);
       const fn = toFn(e);
-      const get = (p) => (r) => r.der ? 0 : r.pid === pid ? p : r.pid ? m.params[r.pid]?.value ?? 1 : valeurInitiale(m, getNode(m, r.id));
-      const c = calibrate({ e, pid, boucle: L.from === L.to, noeuds, f: (p) => fn(get(p)),
-        A: { nom: A.nom, kind: A.kind, x0: valeurInitiale(m, A) },
-        B: { nom: B.nom, kind: B.kind, x0: valeurInitiale(m, B), taux: B.lib && LIB[B.lib]?.taux } });
+      const get = (p) => (r) => r.der ? 0 : r.pid === pid ? p : r.pid ? m.params[r.pid]?.value ?? 1
+        : estEtat(getNode(m, r.id)) ? valeurInitiale(m, getNode(m, r.id)) : 1;
+      const c = calibrate({ e, pid, noeuds, f: (p) => fn(get(p)),
+        B: { id: B.id, nom: B.nom, kind: B.kind, x0: noeuds[B.id].x0, taux: B.lib && LIB[B.lib]?.taux } });
       const P = m.params[pid];
       if (!P) m.params[pid] = { tex: s.tex, ...c, auto: true };
       else if (!P.touche && P.role !== c.role) m.params[pid] = { ...P, ...c };
       else Object.assign(P, { label: c.label, role: c.role });
     }
   }
-  // un terme en cours de frappe (incomplet) garde les paramètres qu'il nomme
+  // une équation en cours de frappe (incomplète) garde les paramètres qu'elle nomme
   const used = usedParams(m);
-  const enCours = links.filter((L) => parseLink(m, L).err).map((L) => L.expr);
+  const enCours = m.nodes.filter((n) => parseNode(m, n).err).map((n) => n.expr);
   for (const pid of Object.keys(m.params)) {
     if (!pid.startsWith(AUTO) || used.has(pid) || m.params[pid].touche || enCours.some((x) => ecritDans(x, pid))) continue;
     delete m.params[pid];
@@ -248,55 +240,66 @@ export function syncParams(m, Lfirst = null) {
 export function compile(m) {
   const N = Object.fromEntries(m.nodes.map((n) => [n.id, n]));
   const pv = (id) => m.params[id]?.value ?? NaN;
-  const states = m.nodes;
+  const states = m.nodes.filter(estEtat), auxs = m.nodes.filter((n) => !estEtat(n));
   const idx = {}, y0 = [];
   for (const n of states) { idx[n.id] = y0.length; y0.push(pv(n.kind === "stock" ? n.params.init : n.params.base)); }
 
-  const terms = {}, deps = {}, bad = [];
-  for (const n of states) {
-    terms[n.id] = [];
-    deps[n.id] = new Set();
-    for (const L of m.links) {
-      if (L.toLink || L.to !== n.id) continue;
-      const { e, err } = parseLink(m, L);
-      if (err || refs(e).some((r) => r.pid && !m.params[r.pid])) { bad.push(L.id); continue; }
-      if (!e) continue;
-      terms[n.id].push(toFn(e));
-      for (const r of refs(e)) if (r.der) deps[n.id].add(r.der);
+  const termes = {}, formule = {}, depDer = {}, depAux = {}, bad = [];
+  for (const n of m.nodes) {
+    termes[n.id] = []; depDer[n.id] = new Set(); depAux[n.id] = new Set();
+    const { e, err } = parseNode(m, n);
+    if (err || refs(e).some((r) => r.pid && !m.params[r.pid])) { bad.push(n.id); continue; }
+    if (!e) continue;
+    for (const r of refs(e)) {
+      if (r.der) depDer[n.id].add(r.der);
+      if (r.id && N[r.id] && !estEtat(N[r.id])) depAux[n.id].add(r.id);
     }
+    if (estEtat(n)) termes[n.id] = additifs(e).map(({ e: t, s }) => ({ f: toFn(t), s }));
+    else formule[n.id] = toFn(e);
   }
 
-  // Ordre de calcul des dérivées (C/R dR/dt demande dR/dt avant dC/dt).
-  const order = [], mark = {};
-  const visit = (id) => {
-    if (mark[id] === 2) return;
-    if (mark[id] === 1) throw new Error("Dérivées qui dépendent les unes des autres en boucle : simplifiez une expression.");
-    mark[id] = 1;
-    for (const d of deps[id]) visit(d);
-    mark[id] = 2;
-    order.push(id);
+  // Ordre de calcul : les intermédiaires d'après celles dont elles dépendent ;
+  // les dérivées d'après celles qu'elles citent (C/R dR/dt demande dR/dt avant dC/dt).
+  const trier = (ids, deps, err) => {
+    const order = [], mark = {};
+    const visit = (id, chemin) => {
+      if (mark[id] === 2) return;
+      if (mark[id] === 1) throw new Error(err([...chemin.slice(chemin.indexOf(id)), id]));
+      mark[id] = 1;
+      for (const d of deps[id]) if (ids.includes(d)) visit(d, [...chemin, id]);
+      mark[id] = 2;
+      order.push(id);
+    };
+    ids.forEach((id) => visit(id, []));
+    return order;
   };
-  states.forEach((n) => visit(n.id));
+  const noms = (ids) => [...new Set(ids)].map((id) => N[id].nom.toLowerCase()).join(" et ");
+  const ordreAux = trier(auxs.map((n) => n.id), depAux,
+    (c) => `Les variables intermédiaires ${noms(c)} se définissent l'une par l'autre : calculez-en une sans l'autre.`);
+  const ordre = trier(states.map((n) => n.id), depDer,
+    () => "Dérivées qui dépendent les unes des autres en boucle : simplifiez une équation.");
 
-  function evalAll(y) {
+  // valeurs de toutes les briques ; les intermédiaires lisent les grandeurs ramenées à ≥ 0
+  function valeurs(y, brut = false) {
     const v = {};
-    for (const n of states) v[n.id] = y[idx[n.id]];
+    for (const n of states) v[n.id] = brut ? y[idx[n.id]] : Math.max(0, y[idx[n.id]]);
+    const get = (r) => (r.pid ? pv(r.pid) : r.der ? 0 : brut && estEtat(N[r.id]) ? Math.max(0, v[r.id]) : v[r.id]);
+    for (const id of ordreAux) v[id] = formule[id] ? formule[id](get) : 0;
     return v;
   }
 
   function rhs(t, y) {
-    const v = evalAll(y);
-    for (const n of states) v[n.id] = Math.max(0, v[n.id]);
+    const v = valeurs(y);
     const dy = new Float64Array(y.length), der = {};
     const get = (r) => (r.der ? der[r.der] : r.pid ? pv(r.pid) : v[r.id]);
-    for (const id of order) {
+    for (const id of ordre) {
       // h : une petite part de la valeur initiale (ou de la bibliothèque, si l'élève a mis 0)
       const lib = N[id].lib && LIB[N[id].lib], ref = lib && (lib.init ?? lib.base)?.value;
       // (pour une variable, h infime : la règle n'agit qu'au voisinage de zéro)
       const S = v[id], h = (N[id].kind === "stock" ? 0.005 : 1e-6) * (Math.abs(pv(N[id].params.init ?? N[id].params.base)) || ref || 1);
       let d = 0;
-      for (const f of terms[id]) {
-        const x = f(get);
+      for (const { f, s } of termes[id]) {
+        const x = s * f(get);
         d += x < 0 ? (x * S) / (S + h) : x;
       }
       der[id] = d;
@@ -305,10 +308,10 @@ export function compile(m) {
     return dy;
   }
 
-  return { y0, rhs, evalAll, bad };
+  return { y0, rhs, valeurs, bad };
 }
 
-/** Simule le modèle : renvoie t, la série de chaque nœud, et les flèches dont le terme est incorrect. */
+/** Simule le modèle : renvoie t, la série de chaque brique, et les briques dont l'équation est incorrecte. */
 export function simulate(m) {
   const sys = compile(m);
   const { t, Y } = integrate(sys.rhs, sys.y0, { tEnd: T_END, dtOut: DT_OUT });
@@ -317,10 +320,40 @@ export function simulate(m) {
   const y = new Float64Array(sys.y0.length);
   for (let j = 0; j < t.length; j++) {
     for (let i = 0; i < y.length; i++) y[i] = Y[i][j];
-    const v = sys.evalAll(y);
+    const v = sys.valeurs(y, true);
     for (const n of m.nodes) series[n.id][j] = v[n.id];
   }
   return { t, series, bad: sys.bad };
+}
+
+/**
+ * Le signe de chaque flèche (boucles comprises) : celui de l'effet de la source sur l'équation de la
+ * cible, au départ. Une flèche dont la cible n'utilise pas la source est « inutile » : disponible,
+ * pas encore employée.
+ */
+export function polarites(m) {
+  const signes = {}, inutiles = new Set(), boucles = [];
+  let sys;
+  try { sys = compile(m); } catch { return { signes, inutiles: new Set(m.links.map((L) => L.id)), boucles }; }
+  const v0 = sys.valeurs(Float64Array.from(sys.y0));
+  // Si l'équation cite dA/dt (C/R dR/dt : C suit R), c'est le signe du coefficient de dA/dt qui compte.
+  const effet = (B, A) => {
+    const { e } = parseNode(m, B);
+    if (!e) return 0;
+    const parDer = A !== B.id && refs(e).some((r) => r.der === A);
+    const f = toFn(e), x = parDer ? 0 : v0[A] ?? 0, eps = 1e-6 * (Math.abs(x) + 1);
+    const get = (dx) => (r) => (r.der ? (parDer && r.der === A ? x + dx : 0) : r.pid ? m.params[r.pid]?.value ?? NaN
+      : r.id === A && !parDer ? x + dx : v0[r.id]);
+    const d = f(get(eps)) - f(get(-eps));
+    return isFinite(d) && Math.abs(d) > 1e-12 * (1 + Math.abs(f(get(0)))) ? Math.sign(d) : 0;
+  };
+  for (const L of m.links) {
+    const B = getNode(m, L.to);
+    if (B && parseNode(m, B).err) continue; // équation en cours d'écriture : on ne juge pas la flèche
+    if (!B || !utilise(m, B, L.from)) { inutiles.add(L.id); continue; }
+    signes[L.id] = effet(B, L.from);
+  }
+  return { signes, inutiles, boucles };
 }
 
 // ---------- Équations en LaTeX ----------
@@ -334,30 +367,51 @@ export const fmtNum = (v, pct = false) => {
 const texNum = (v) => fmtNum(v).replace(",", "{,}").replace(/ | /g, "\\,");
 const texVal = (p) => (p.pct ? `${texNum(p.value * 100)}\\,\\%` : texNum(p.value));
 
-/** LaTeX du terme d'une flèche (null si vide, \boxed{?} si incorrect). */
-export function termTex(m, L) {
-  const { e, err } = parseLink(m, L);
-  if (err) return "\\boxed{?}";
-  return e ? toTex(e) : null;
-}
+/** Couleurs des symboles : grandeurs en pétrole, paramètres (et valeurs initiales) en ocre. */
+export const COULEURS = { grandeur: "#04474E", param: "#8A6D0B" };
+export const enCouleur = (s) => `\\textcolor{${s.ref?.pid ? COULEURS.param : COULEURS.grandeur}}{${s.tex}}`;
 
-/** L'équation d'un nœud : une équation différentielle pour ce qui évolue. */
-export function equations(m, id) {
+/** L'équation d'une brique : dX/dt = … pour un stock ou une variable, Y = … pour une intermédiaire. */
+export function equations(m, id, st = null) {
   const n = getNode(m, id);
   if (!n) return [];
-  const links = m.links.filter((L) => !L.toLink && L.to === id);
-  links.sort((a, b) => (b.from === id) - (a.from === id)); // la boucle d'abord
-  const parts = links.map((L) => termTex(m, L)).filter(Boolean);
-  const rhs = parts.map((t, i) => (i === 0 ? t : t.startsWith("-") ? ` - ${t.slice(1)}` : ` + ${t}`)).join("") || "0";
-  return [`\\frac{d${n.tex}}{dt} = ${rhs}`];
+  const { e, err } = parseNode(m, n);
+  const rhs = err ? "\\boxed{?}" : e ? toTex(e, st) : "0";
+  const X = st ? st({ tex: n.tex, ref: { id } }) : n.tex;
+  return [estEtat(n) ? `\\frac{d${X}}{dt} = ${rhs}` : `${X} = ${rhs}`];
 }
 
-/** Le système complet, pour l'export. */
-export function systemTex(m) {
+/** Le système complet, pour l'export (st : couleurs pour l'affichage). */
+export function systemTex(m, st = null) {
   const lines = [];
-  for (const k of ["stock", "var"])
-    for (const n of m.nodes.filter((n) => n.kind === k)) lines.push(...equations(m, n.id));
+  for (const k of ["stock", "var", "aux"])
+    for (const n of m.nodes.filter((n) => n.kind === k)) lines.push(...equations(m, n.id, st));
   const used = usedParams(m);
   const params = Object.entries(m.params).filter(([k]) => !k.startsWith(AUTO) || used.has(k)).map(([, p]) => `${p.tex} = ${texVal(p)}`);
   return { lines, params };
+}
+
+// ---------- Modèles enregistrés avant la version 6 ----------
+
+/**
+ * Version 5 : chaque flèche portait un terme, et l'on reliait une brique à une flèche.
+ * Les termes arrivant sur une brique deviennent son équation ; une brique reliée à une flèche
+ * devient une flèche vers la cible de celle-ci.
+ */
+export function migrer(old) {
+  if (old?.v !== 5 || !Array.isArray(old.nodes)) return null;
+  const m = { v: VERSION, nodes: old.nodes.map((n) => ({ ...n, expr: "" })), links: [], params: old.params ?? {}, seq: old.seq ?? 1 };
+  const fleche = (a, b) => {
+    if (a && b && getNode(m, a) && getNode(m, b) && !m.links.some((x) => x.from === a && x.to === b))
+      m.links.push({ id: `L${m.seq++}`, from: a, to: b });
+  };
+  for (const L of old.links ?? []) {
+    if (L.toLink) { fleche(L.from, old.links.find((H) => H.id === L.toLink)?.to); continue; }
+    fleche(L.from, L.to);
+    const n = getNode(m, L.to), t = (L.expr ?? "").trim();
+    if (!n || !t) continue;
+    n.expr = !n.expr ? t : t.startsWith("-") ? `${n.expr} - ${t.slice(1).trim()}` : `${n.expr} + ${t}`;
+  }
+  syncParams(m);
+  return m;
 }

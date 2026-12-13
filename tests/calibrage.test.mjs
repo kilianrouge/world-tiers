@@ -1,17 +1,18 @@
-// Un paramètre se lit à sa place dans le terme, jamais à sa lettre.
+// Un paramètre se lit à sa place dans l'équation, jamais à sa lettre.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { addNode, addLink, initialModel, setExpr, loopOf } from "../js/model.js";
+import { addNode, addLink, initialModel, setEquation, getNode } from "../js/model.js";
 
-// C, R, C → R, R reliée à la boucle de C ; renvoie [légende, valeur] du paramètre `nom` après le terme donné.
-function lire(boucleC, nom, boucleR = null) {
+const eq = (m, id, texte) => setEquation(m, getNode(m, id), texte);
+// C et R reliées dans les deux sens ; renvoie [légende, valeur] du paramètre `nom` après les équations données.
+function lire(eqC, nom, eqR = null) {
   const m = initialModel();
-  const bC = addLink(m, { from: "C", to: "C" }).link;
   addNode(m, "R");
   addLink(m, { from: "C", to: "R" });
-  addLink(m, { from: "R", toLink: bC.id });
-  setExpr(m, bC, boucleC);
-  if (boucleR) setExpr(m, addLink(m, { from: "R", to: "R" }).link, boucleR);
+  addLink(m, { from: "R", to: "C" });
+  addLink(m, { from: "C", to: "C" }); addLink(m, { from: "R", to: "R" });
+  eq(m, "C", eqC);
+  if (eqR) eq(m, "R", eqR);
   const P = m.params[`p:${nom}`];
   return P && [P.label, P.value];
 }
@@ -36,19 +37,33 @@ test("chaque place a son rôle", () => {
   assert.equal(lire("r C + u", "u")[0], "Apport constant (consommation)");
 });
 
-test("déplacer un paramètre dans le terme change sa légende ; sa valeur suit tant qu'on n'y a pas touché", () => {
+test("déplacer un paramètre dans l'équation change sa légende ; sa valeur suit tant qu'on n'y a pas touché", () => {
   const m = initialModel();
-  const bC = addLink(m, { from: "C", to: "C" }).link;
   addNode(m, "R");
-  addLink(m, { from: "R", toLink: bC.id });
-  setExpr(m, bC, "k C");
+  addLink(m, { from: "R", to: "C" });
+  addLink(m, { from: "C", to: "C" });
+  eq(m, "C", "k C");
   assert.equal(m.params["p:k"].label, "Taux de croissance (consommation)");
-  setExpr(m, bC, "r C (1 - C/(k R))");
+  eq(m, "C", "r C (1 - C/(k R))");
   assert.deepEqual([m.params["p:k"].label, m.params["p:k"].value], ["Part du stock extractible chaque année (ressource)", 0.05]);
   m.params["p:k"].value = 0.1; m.params["p:k"].touche = true;
-  setExpr(m, bC, "k C");
+  eq(m, "C", "k C");
   assert.deepEqual([m.params["p:k"].label, m.params["p:k"].value], ["Taux de croissance (consommation)", 0.1], "réglage de l'élève gardé");
-  assert.ok(loopOf(m, "C"));
+});
+
+test("un taux sur la grandeur elle-même, un effet sur une autre", () => {
+  assert.deepEqual(lire("r C + s R", "s"), ["Effet (ressource → consommation)", lire("r C + s R", "s")[1]]);
+  assert.equal(lire("r C", "b", "b R - C")[0], "Taux de régénération (ressource)");
+  assert.equal(lire("r C", "w", "-w C")[0], "Effet (consommation → ressource)");
+});
+
+test("variable intermédiaire : coefficients et constantes", () => {
+  const m = initialModel();
+  const P = addNode(m, null, 0, 0, { nom: "Prix", tex: "P", kind: "aux" });
+  addLink(m, { from: "C", to: "P" });
+  setEquation(m, P, "c C + p_0");
+  assert.equal(m.params["p:c"].label, "Coefficient de consommation (prix)");
+  assert.equal(m.params["p:p_0"].label, "Constante (prix)");
 });
 
 test("C/kR se lit comme à la main : C/(k R) ; un espace sépare", () => {
