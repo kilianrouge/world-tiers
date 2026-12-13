@@ -82,8 +82,8 @@ Le nom d'une brique non reliée à la flèche reste refusé (« C n'est pas reli
 
 ## Parcours (mode guidé)
 
-En mode guidé, une carte propose une suite de missions, validées automatiquement sur les courbes simulées
-(`js/objectifs.js`). L'élève voit la mission, la silhouette de la courbe visée et, s'il le demande, jusqu'à trois indices.
+En mode guidé, une carte propose une suite d'étapes, validées automatiquement sur les courbes simulées
+(`js/objectifs.js`). L'élève voit l'étape et la silhouette de la courbe visée, sans indice.
 Modèle visé (Hubbert de base) : dC/dt = r C (1 − C/(k A R)), dR/dt = −C/A + régénération, dA/dt = a A.
 
 1. Faire croître la consommation (boucle sur C : `r C`)
@@ -95,4 +95,4 @@ Modèle visé (Hubbert de base) : dC/dt = r C (1 − C/(k A R)), dR/dt = −C/A 
 7. Ajouter le progrès technique (efficacité A : capacité `k A R`, ressource utilisée `C/A`)
 
 Deux étoiles restent à découvrir sans consigne (croître sans fin sur une ressource épuisable ; laisser une bonne part du stock en terre).
-L'enseignant peut faire commencer à une mission : `?mission=5`.
+L'enseignant peut faire commencer à une étape : `?etape=5`.

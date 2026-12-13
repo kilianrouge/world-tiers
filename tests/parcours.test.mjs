@@ -1,4 +1,4 @@
-// Le parcours guidé joué comme un élève : chaque mission est atteinte par ses gestes, pas avant.
+// Le parcours guidé joué comme un élève : chaque étape est atteinte par ses gestes, pas avant.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { simulate, addNode, addLink, loopOf, initialModel, setExpr, removeLink } from "../js/model.js";
@@ -84,6 +84,6 @@ test("le parcours, geste par geste", () => {
   assert.ok(etoiles(m).includes("preserver"), `S(200) = ${simulate(m).series.R.at(-1)}`);
 });
 
-test("chaque mission a un titre, une silhouette et trois indices", () => {
-  for (const M of MISSIONS) assert.ok(M.titre && M.forme && M.indices.length === 3, M.id);
+test("chaque étape a un titre, une consigne et une silhouette", () => {
+  for (const M of MISSIONS) assert.ok(M.titre && M.detail && M.forme, M.id);
 });

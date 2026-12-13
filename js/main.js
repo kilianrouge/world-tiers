@@ -83,13 +83,14 @@ function recompute() {
 
 // ---------- parcours (mode guidé) ----------
 
-// Progression : mission courante, missions accomplies, étoiles, indices déjà montrés.
-// L'enseignant peut faire commencer à une mission : ?mission=5.
+// Progression : étape courante, étapes accomplies, étoiles.
+// L'enseignant peut faire commencer à une étape : ?etape=5.
 function chargerParcours() {
   let p = null;
   try { p = JSON.parse(localStorage.getItem(KEY_PARCOURS)); } catch { /* rien */ }
-  p = { n: 0, faits: [], etoiles: [], indices: {}, replie: false, ...(p ?? {}) };
-  const q = +new URLSearchParams(location.search).get("mission");
+  p = { n: 0, faits: [], etoiles: [], replie: false, ...(p ?? {}) };
+  const url = new URLSearchParams(location.search);
+  const q = +(url.get("etape") ?? url.get("mission"));
   if (q >= 1 && q <= MISSIONS.length) p.n = q - 1;
   p.n = Math.min(Math.max(0, p.n), MISSIONS.length - 1);
   return p;
@@ -116,35 +117,28 @@ function renderMission() {
   const P = S.parcours;
   box.hidden = S.mode !== "guide" || !P;
   if (box.hidden) return;
-  const M = MISSIONS[P.n], fait = P.faits.includes(M.id), nIndices = P.indices[M.id] ?? 0;
-  const atteinte = (k) => k <= P.n || P.faits.includes(MISSIONS[k - 1]?.id);
-  const pas = MISSIONS.map((X, k) => `<button type="button" data-aller="${k}" class="${P.faits.includes(X.id) ? "fait" : ""}${k === P.n ? " courant" : ""}"
-    title="${esc(X.titre)}" aria-label="Mission ${k + 1}" ${atteinte(k) ? "" : "disabled"}></button>`).join("");
+  const M = MISSIONS[P.n], fait = P.faits.includes(M.id);
   const etoiles = ETOILES.map((e) => P.etoiles.includes(e.id) ? `<span title="${esc(e.titre)}">${icone("etoile", "plein")}</span>`
     : `<span title="Étoile à découvrir">${icone("etoile")}</span>`).join("");
   box.classList.toggle("accomplie", fait);
   box.innerHTML = `<header class="mission-tete">
-      <span class="mission-num">Mission ${P.n + 1} / ${MISSIONS.length}</span>
-      <span class="mission-pas">${pas}</span>
+      <span class="mission-num">Étape ${P.n + 1} / ${MISSIONS.length}</span>
       <span class="mission-etoiles" aria-label="${P.etoiles.length} étoile(s) sur ${ETOILES.length}">${etoiles}</span>
-      <button class="icone-btn" data-replier aria-label="${P.replie ? "Déplier" : "Replier"} la mission">${icone(P.replie ? "deplier" : "replier")}</button>
+      <button class="icone-btn" data-replier aria-label="${P.replie ? "Déplier" : "Replier"} l'étape">${icone(P.replie ? "deplier" : "replier")}</button>
     </header>
     ${P.replie ? "" : `<div class="mission-corps">${silhouette(M.forme)}
       <div><p class="mission-titre">${esc(M.titre)}</p><p class="mission-detail">${esc(M.detail)}</p></div></div>
-    ${nIndices ? `<ol class="indices">${M.indices.slice(0, nIndices).map((h) => `<li>${esc(h)}</li>`).join("")}</ol>` : ""}
     <footer class="mission-pied">${fait
-      ? `<span class="mission-ok">${icone("coche")}Mission accomplie</span><p class="mission-ensuite">${esc(M.ensuite)}</p>
-         ${P.n < MISSIONS.length - 1 ? `<button class="btn principal" data-suivante>Mission suivante</button>`
+      ? `<span class="mission-ok">${icone("coche")}Étape franchie</span><p class="mission-ensuite">${esc(M.ensuite)}</p>
+         ${P.n < MISSIONS.length - 1 ? `<button class="btn principal" data-suivante>Étape suivante</button>`
            : `<button class="btn" data-recommencer>Reprendre le parcours au début</button>`}`
-      : nIndices < M.indices.length ? `<button class="btn lien" data-indice>${nIndices ? "Un autre indice" : "Un indice"}</button>` : ""}
+      : ""}
     </footer>`}`;
   if (reussite) { box.classList.remove("reussie"); void box.offsetWidth; box.classList.add("reussie"); reussite = false; }
   const aller = (k) => { P.n = k; sauverParcours(); verifierMission(); };
   $("[data-replier]", box).addEventListener("click", () => { P.replie = !P.replie; sauverParcours(); renderMission(); });
-  $("[data-indice]", box)?.addEventListener("click", () => { P.indices[M.id] = nIndices + 1; sauverParcours(); renderMission(); });
   $("[data-suivante]", box)?.addEventListener("click", () => aller(P.n + 1));
   $("[data-recommencer]", box)?.addEventListener("click", () => { P.faits = []; aller(0); });
-  $$("[data-aller]", box).forEach((b) => b.addEventListener("click", () => aller(+b.dataset.aller)));
 }
 
 function refresh() {

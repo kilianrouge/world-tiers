@@ -1,5 +1,5 @@
-// Le parcours du mode guidé : des missions, chacune validée sur les courbes simulées.
-// L'élève ne voit que la mission, la silhouette de la courbe visée et, s'il le demande, des indices.
+// Le parcours du mode guidé : des étapes, chacune validée sur les courbes simulées.
+// L'élève ne voit que l'étape et la silhouette de la courbe visée : pas d'indice.
 // Modèle visé (Hubbert de base) :
 //   dC/dt = r C (1 - C/(k A R)),  dR/dt = -C/A + régénération,  dA/dt = a A.
 
@@ -46,11 +46,6 @@ export const MISSIONS = [
     titre: "Faire croître la consommation",
     detail: "La consommation augmente chaque année d'un même pourcentage.",
     forme: "expo",
-    indices: [
-      "Qu'est-ce qui fait croître la consommation ? Elle-même.",
-      "Tracez une boucle sur C.",
-      "r C : chaque année, C augmente de r % de sa valeur.",
-    ],
     ensuite: "Mais d'où vient ce qu'on consomme ?",
     test: ({ C }) => {
       if (!C || !(C[0] > 0)) return false;
@@ -63,11 +58,6 @@ export const MISSIONS = [
     titre: "Faire puiser la consommation dans une ressource",
     detail: "Chaque unité consommée est prélevée sur un stock.",
     forme: "declin",
-    indices: [
-      "Ajoutez la ressource R avec le +.",
-      "Tracez une flèche de C vers R.",
-      "-C : chaque année, on retire du stock ce qu'on consomme.",
-    ],
     ensuite: "La ressource est vide, et pourtant la consommation continue de croître. Est-ce possible ?",
     test: ({ C, R, agitSur }) => !!R && !!C && agitSur("C", "R") && fin(R) < 0.05 * R[0],
   },
@@ -76,11 +66,6 @@ export const MISSIONS = [
     titre: "Limiter l'extraction à ce que permet le stock",
     detail: "On ne peut pas extraire chaque année plus qu'une part du stock restant.",
     forme: "pic",
-    indices: [
-      "Peut-on extraire en un an tout ce qui reste sous terre ?",
-      "Avec le crayon, tirez un lien de R et lâchez-le sur la boucle de C : R devient disponible dans le terme de la boucle.",
-      "r C (1 - C/(k R)) : la croissance s'arrête quand C atteint k R, la part extractible du stock.",
-    ],
     ensuite: "La consommation culmine. Et ensuite ?",
     test: ({ C, R, ip, Cmax, agitSur }) =>
       !!R && agitSur("R", "C") && ip < C.length - 20 && fin(C) < 0.9 * Cmax && Cmax > 1.5 * C[0],
@@ -90,11 +75,6 @@ export const MISSIONS = [
     titre: "Obtenir un pic puis un effondrement",
     detail: "Après son pic, la consommation retombe à moins d'un dixième de son maximum.",
     forme: "effondrement",
-    indices: [
-      "Avec une ressource qui ne se renouvelle pas, que devient k R au fil du temps ?",
-      "Pas de nouvelle flèche : si la consommation culmine déjà, jouez sur k, r et R₀.",
-      "Sans renouvellement, k R tend vers zéro : la consommation aussi.",
-    ],
     ensuite: "Et si la ressource se renouvelait ?",
     test: ({ C, R, agitSur, Cmax }) => !!R && agitSur("R", "C") && Cmax > 2 * C[0] && fin(C) < 0.1 * Cmax,
   },
@@ -103,11 +83,6 @@ export const MISSIONS = [
     titre: "Rendre la ressource renouvelable",
     detail: "Sans consommation (C₀ = 0), une ressource réduite (R₀ = 100) se reconstitue jusqu'à un niveau maximal.",
     forme: "logistique",
-    indices: [
-      "Une forêt repousse d'elle-même : tracez une boucle sur R.",
-      "Une forêt peut-elle dépasser la surface de son terrain ? Donnez un nom à cette limite : tapez R_max.",
-      "La reconstitution doit s'annuler quand R atteint R_max : g R (1 - R/R_max), ou g (R_max - R).",
-    ],
     ensuite: "Remettez de la consommation : une ressource intacte part de son niveau maximal.",
     test: ({ C, R, boucle }) =>
       !!R && !!C && C[0] === 0 && boucle("R") && fin(R) > 1.5 * R[0] && stable(R),
@@ -117,11 +92,6 @@ export const MISSIONS = [
     titre: "Stabiliser la consommation",
     detail: "Avec de la consommation, celle-ci se maintient à un niveau constant.",
     forme: "plateau",
-    indices: [
-      "Remettez C₀ à 1 et R₀ à son niveau maximal.",
-      "La ressource ne se reconstitue que si on y prélève : la consommation se règle sur ce rythme.",
-      "Si la consommation s'effondre quand même, augmentez g ou réduisez k.",
-    ],
     ensuite: "Et sans ressource renouvelable, le progrès technique peut-il prendre le relais ?",
     test: ({ C, R, boucle, Cmax }) =>
       !!R && C[0] > 0 && boucle("R") && fin(C) > 0.2 * Cmax && fin(C) > C[0] && stable(C),
@@ -131,11 +101,6 @@ export const MISSIONS = [
     titre: "Ajouter le progrès technique",
     detail: "On tire chaque année plus de service d'une même quantité de ressource : le pic recule.",
     forme: "progres",
-    indices: [
-      "Ajoutez l'efficacité A avec le + : le service tiré d'une unité de ressource.",
-      "Boucle sur A (a A), puis reliez A à la boucle de C et à la flèche C → R.",
-      "Capacité k A R dans la boucle de C ; ressource utilisée C/A sur la flèche C → R.",
-    ],
     ensuite: "Parcours terminé. Les étoiles restent à trouver.",
     test: (x) => {
       const { C, A, boucle, agitSur } = x;
@@ -168,7 +133,7 @@ export const ETOILES = [
   },
 ];
 
-/** Évalue la mission n et les étoiles sur un modèle simulé. */
+/** Évalue l'étape n et les étoiles sur un modèle simulé. */
 export function evaluer(m, res, n) {
   if (!res) return { mission: false, etoiles: [] };
   let x;
