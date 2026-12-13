@@ -155,7 +155,8 @@ test("modèle simple : -C, r C proposés ; -η C²/R tapé ; proche du prototype
   setExpr(m, rc, "-eta C^2/R");
   assert.deepEqual(equations(m, "C"), ["\\frac{dC}{dt} = g\\,C - \\eta\\,\\frac{{C}^{2}}{R}"]);
   assert.equal(m.params["p:g"].label, "Taux de croissance (consommation)");
-  assert.equal(m.params["p:eta"].value, 1);
+  assert.equal(m.params["p:eta"].label, "Effet (ressource → consommation)", "lu à sa place, pas à sa lettre");
+  m.params["p:eta"].value = 1; // la valeur du prototype
   const C = simulate(proto(m)).series.C;
   assert.ok(Math.abs(C[100] - REF.s3.C[0]) < 0.02 && Math.abs(C[200] - REF.s3.C[1]) < 0.03);
   m.params["p:eta"].value = 0; // la consommation ignore la rareté : elle croît sans fin
@@ -173,8 +174,8 @@ test("paramètres : un nom nouveau en crée un, calibré et légendé ; retiré 
   setExpr(m, L, "r R");
   assert.ok(!m.params["p:R_max"], "plus utilisé : retiré");
   setExpr(m, L, "b R");
-  assert.equal(m.params["p:b"].label, "Paramètre de la boucle (ressource)");
-  assert.ok(Math.abs(m.params["p:b"].value * 200 - 0.05 * 200) < 1e-9, "b R ≈ 5 % de R_0 par an");
+  assert.deepEqual([m.params["p:b"].label, m.params["p:b"].value], ["Taux de régénération (ressource)", 0.08],
+    "b à la place d'un taux : le taux de la ressource, quelle que soit la lettre");
   m.params["p:b"].value = 0.02; m.params["p:b"].touche = true;
   setExpr(m, L, "r R");
   setExpr(m, L, "b R");

@@ -202,30 +202,36 @@ export function usedParams(m) {
 }
 
 /**
- * Crée les paramètres des noms nouveaux (calibrés d'après la flèche où ils apparaissent),
- * et retire ceux qu'aucun terme n'utilise plus, sauf si l'élève a bougé leur curseur.
+ * Crée les paramètres des noms nouveaux et retire ceux qu'aucun terme n'utilise plus (sauf si l'élève
+ * a bougé leur curseur). Légende et valeur suivent la place du paramètre dans son terme (calibrage.js) :
+ * si l'élève le déplace (b R devient R/(b C)), la légende suit ; la valeur aussi, tant qu'il n'y a pas touché.
  */
 export function syncParams(m, Lfirst = null) {
-  const briques = {};
+  const noeuds = {};
   for (const n of m.nodes) {
     const lib = n.lib && LIB[n.lib], ref = lib && (lib.init ?? lib.base)?.value;
-    const b = { nom: n.nom, kind: n.kind, x0: valeurInitiale(m, n), ref };
-    briques[plainName(n.tex)] = b;
-    briques[plainName(n.tex).replace(/_/g, "")] = b;
+    noeuds[n.id] = { nom: n.nom, kind: n.kind, x0: valeurInitiale(m, n), ref };
   }
   const links = m.links.filter((L) => !L.toLink);
   if (Lfirst) links.sort((a, b) => (b === Lfirst) - (a === Lfirst));
+  const vus = new Set();
   for (const L of links) {
     const { e } = parseLink(m, L);
     if (!e) continue;
     for (const s of symboles(e)) {
-      if (!s.nouveau || m.params[s.ref.pid]) continue;
+      const pid = s.ref?.pid;
+      if (!pid?.startsWith(AUTO) || vus.has(pid)) continue;
+      vus.add(pid);
       const A = getNode(m, L.from), B = getNode(m, L.to);
-      const fn = toFn(e), pid = s.ref.pid;
+      const fn = toFn(e);
       const get = (p) => (r) => r.der ? 0 : r.pid === pid ? p : r.pid ? m.params[r.pid]?.value ?? 1 : valeurInitiale(m, getNode(m, r.id));
-      const c = calibrate({ nom: s.nom, boucle: L.from === L.to, briques, f: (p) => fn(get(p)),
-        A: { nom: A.nom, kind: A.kind, x0: valeurInitiale(m, A) }, B: { nom: B.nom, kind: B.kind, x0: valeurInitiale(m, B) } });
-      m.params[pid] = { tex: s.tex, ...c, auto: true };
+      const c = calibrate({ e, pid, boucle: L.from === L.to, noeuds, f: (p) => fn(get(p)),
+        A: { nom: A.nom, kind: A.kind, x0: valeurInitiale(m, A) },
+        B: { nom: B.nom, kind: B.kind, x0: valeurInitiale(m, B), taux: B.lib && LIB[B.lib]?.taux } });
+      const P = m.params[pid];
+      if (!P) m.params[pid] = { tex: s.tex, ...c, auto: true };
+      else if (!P.touche && P.role !== c.role) m.params[pid] = { ...P, ...c };
+      else Object.assign(P, { label: c.label, role: c.role });
     }
   }
   // un terme en cours de frappe (incomplet) garde les paramètres qu'il nomme

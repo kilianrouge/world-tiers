@@ -28,7 +28,7 @@ test("le parcours, geste par geste", () => {
   // 3-4. R reliée à la boucle de C, plafond k R : pic puis effondrement
   addLink(m, { from: "R", toLink: bC.id });
   setExpr(m, bC, "r C (1 - C/(k R))");
-  assert.equal(m.params["p:k"].label, "Part du stock extractible chaque année");
+  assert.deepEqual([m.params["p:k"].label, m.params["p:k"].value], ["Part du stock extractible chaque année (ressource)", 0.05]);
   assert.ok(ok(m, "limite") && ok(m, "effondrement"));
 
   // 5. ressource renouvelable : C₀ = 0, R₀ = 100 ; g R s'emballe, le plafond R_max stabilise

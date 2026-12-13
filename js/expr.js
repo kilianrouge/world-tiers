@@ -84,10 +84,14 @@ function nomNouveau(src, i) {
 function tokenize(src, voc, { nouveaux = false, reserves = new Set() } = {}) {
   const names = voc.flatMap((v) => v.alias.map((a) => ({ a, v }))).sort((x, y) => y.a.length - x.a.length);
   const toks = [];
+  // esp : le jeton suit un espace (C/kR colle k R au dénominateur, C/R dR/dt les sépare)
+  let esp = false;
+  const ajouter = toks.push.bind(toks);
+  toks.push = (t) => { t.esp = esp; esp = false; return ajouter(t); };
   let i = 0;
   while (i < src.length) {
     const c = src[i];
-    if (/\s/.test(c)) { i++; continue; }
+    if (/\s/.test(c)) { i++; esp = true; continue; }
     const num = src.slice(i).match(/^(?:\d+(?:[.,]\d+)?|\.\d+)/);
     if (num) { toks.push({ t: "num", v: parseFloat(num[0].replace(",", ".")) }); i += num[0].length; continue; }
     if (c === "?" || c === "□") { toks.push({ t: "hole" }); i++; continue; }
@@ -172,11 +176,18 @@ export function parse(src, voc, { holes = false, nouveaux = false, reserves } = 
     return power();
   };
   const startsAtom = () => peek() && (peek().t !== "op" || peek().v === "(");
+  // Après « / », ce qui est collé reste au dénominateur, comme à la main : C/kR = C/(k R) ;
+  // un espace sépare : C/R dR/dt = (C/R) dR/dt.
+  const implicite = () => {
+    let a = unary();
+    while (startsAtom() && !peek().esp) a = { t: "mul", a, b: power(), imp: true };
+    return a;
+  };
   const product = () => {
     let a = unary();
     for (;;) {
       if (isOp("*")) { i++; a = { t: "mul", a, b: unary() }; }
-      else if (isOp("/")) { i++; a = { t: "div", a, b: unary() }; }
+      else if (isOp("/")) { i++; a = { t: "div", a, b: implicite() }; }
       else if (startsAtom()) a = { t: "mul", a, b: power(), imp: true }; // multiplication implicite
       else return a;
     }

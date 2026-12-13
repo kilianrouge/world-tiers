@@ -67,16 +67,21 @@ multiplication implicite (espace), fonctions exp, ln, log10, sqrt, abs, sin, cos
 ## Paramètres automatiques
 
 Tracer une flèche propose un terme « paramètre × source », et crée le paramètre :
-- entre briques de la bibliothèque, la relation usuelle : C → R : `-C`, boucle sur C : `g C`,
-  boucle sur R : `r R` ; aucune forme toute faite (freins, rétroactions) : l'élève les écrit ;
+- entre briques de la bibliothèque, la relation usuelle : C → R : `-C`, boucle sur C : `r C`,
+  boucle sur R : `g R` ; aucune forme toute faite (freins, rétroactions) : l'élève les écrit ;
 - sinon `g_X X` pour une boucle, `a_XY X` pour une flèche X → Y.
 
 Tout nom nouveau tapé dans un terme (une lettre ou un mot grec, avec un indice éventuel : `k`, `R_max`, `Rmax`, `gamma`, `η`)
-devient un paramètre, ajouté à la barre des curseurs avec une valeur, une plage et une légende calculées :
-1. nom connu (`g`, `r`, `delta`, `s`, `eta`, `gamma`, `alpha`, `sigma`, `tau`, `v`) : valeurs de la bibliothèque, légende selon la flèche ;
-2. indice après le nom d'une brique (`R_max`, `C_min`, `P_crit`) : multiple de sa valeur initiale ;
-3. sinon : la valeur qui donne au terme, au départ, une ampleur de 5 % par an de sa cible.
+devient un paramètre, ajouté à la barre des curseurs avec une valeur, une plage et une légende déduites de sa
+**place dans le terme**, jamais de sa lettre (`js/calibrage.js`) :
+- facteur du terme, `p C` : taux de croissance (variable), de régénération (stock), de dépréciation (`-p R`),
+  au taux propre de la brique pour sa boucle (C : 15 %, R : 8 %, A : 3 %) ; sur une flèche A → B : effet de A sur B ;
+- `X/p` dans un frein, ou `(p - X)` : capacité du milieu (stock, = sa valeur intacte) ou niveau de saturation (variable, 30 ×) ;
+- `X/(p Y)` : plafond de X en part de Y (part du stock extractible chaque année, 5 % pour C et R) ;
+- `X/(X + p)` : seuil de demi-saturation ; `X^p` : élasticité ; `X/p` seul : délai ; `p` seul : apport constant ;
+- sinon : la valeur qui donne au terme, au départ, une ampleur de 5 % par an de sa cible.
 
+Si l'élève déplace un paramètre dans le terme, sa légende suit ; sa valeur aussi, tant qu'il n'a pas bougé son curseur.
 Un paramètre qu'aucun terme n'utilise plus disparaît, sauf si on a bougé son curseur.
 Le nom d'une brique non reliée à la flèche reste refusé (« C n'est pas relié à cette flèche »).
 
