@@ -362,12 +362,12 @@ input[type=range]::-moz-range-thumb { width: 11px; height: 11px; border-radius: 
 }
 .mission-tete { display: flex; align-items: center; gap: 10px; }
 .mission-num { font-size: 12px; font-weight: 600; color: var(--petrole); white-space: nowrap; }
-.mission-etoiles { display: flex; gap: 1px; color: var(--ocre); margin-left: auto; }
-.mission-etoiles .ico { width: 15px; height: 15px; stroke-width: 1.5; }
-.mission-etoiles .plein { fill: currentColor; }
-.mission-tete .icone-btn { width: 24px; height: 24px; }
+.mission-tete .icone-btn { width: 24px; height: 24px; margin-left: auto; }
 .mission-tete .icone-btn .ico { width: 16px; height: 16px; }
 .mission-corps { display: grid; grid-template-columns: 96px 1fr; gap: 12px; align-items: center; margin-top: 8px; }
+.mission-corps.sans-silhouette { grid-template-columns: 1fr; }
+.mission-corps .btn.lien { padding: 0; margin-top: 4px; font-size: 12.5px; }
+.mission-indice { margin: 6px 0 0; padding: 6px 8px; border-left: 2px solid var(--ocre); background: var(--ocre-fond); font-size: 12.5px; line-height: 1.4; color: var(--texte); }
 .silhouette { width: 96px; height: 36px; display: block; }
 .silhouette .axe { stroke: var(--bord-fort); stroke-width: 1; }
 .silhouette .courbe { fill: none; stroke: var(--petrole); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
@@ -387,3 +387,51 @@ input[type=range]::-moz-range-thumb { width: 11px; height: 11px; border-radius: 
 @media (prefers-reduced-motion: reduce) { .mission.reussie { animation: none; } }
 .etiquette .sous { font-weight: 400; color: var(--texte-3); }
 .dialogue > .btn.lien { margin: 10px 0 0; }
+
+/* ---------- page enseignant (admin.html) ---------- */
+body.admin { overflow: auto; background: var(--scene); }
+body.admin .entete { position: sticky; top: 0; z-index: 2; }
+a.btn { display: inline-flex; align-items: center; text-decoration: none; }
+.admin-role { font-size: 13px; font-weight: 500; color: var(--texte-2); }
+.admin-page { max-width: 760px; margin: 0 auto; padding: 24px 18px 60px; display: grid; gap: 14px; }
+.admin-intro { color: var(--texte-2); font-size: 13.5px; line-height: 1.5; }
+#reglages { display: grid; gap: 14px; }
+.admin-bloc { background: var(--surface); border: 1px solid var(--bord); border-radius: 8px; padding: 14px 16px 16px; }
+.admin-bloc h2 { font-size: 14px; font-weight: 600; margin-bottom: 10px; }
+.admin-choix { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.admin-choix label {
+  display: grid; grid-template-columns: auto 1fr; column-gap: 8px; align-items: baseline;
+  border: 1px solid var(--bord); border-radius: 7px; padding: 8px 10px; cursor: pointer;
+}
+.admin-choix label:has(input:checked) { border-color: var(--petrole); background: var(--petrole-voile); }
+.admin-choix input { accent-color: var(--petrole); margin: 0; }
+.admin-choix span { grid-column: 2; font-size: 12.5px; color: var(--texte-2); line-height: 1.4; }
+.admin-etape { display: flex; align-items: center; gap: 8px; margin-top: 12px; font-size: 13.5px; }
+.admin-etape select { font: inherit; font-size: 13px; padding: 4px 6px; border: 1px solid var(--bord-fort); border-radius: 6px; background: var(--surface); max-width: 100%; }
+.admin-etape:has(select:disabled) { color: var(--texte-3); }
+.admin-groupe { border: 0; padding: 0; margin: 0 0 10px; }
+.admin-groupe legend { font-size: 12.5px; font-weight: 600; color: var(--texte-2); margin-bottom: 4px; padding: 0; }
+.admin-aide { display: grid; grid-template-columns: auto 1fr; gap: 10px; align-items: start; padding: 6px 0; cursor: pointer; }
+.admin-aide input { position: absolute; opacity: 0; pointer-events: none; }
+.admin-aide b { display: block; font-size: 13.5px; font-weight: 500; }
+.admin-aide span span { display: block; font-size: 12.5px; color: var(--texte-2); line-height: 1.4; }
+.interrupteur { width: 30px; height: 18px; border-radius: 9px; background: var(--bord-fort); position: relative; margin-top: 1px; transition: background .15s; }
+.interrupteur::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: #fff; transition: transform .15s; }
+.admin-aide input:checked + .interrupteur { background: var(--petrole); }
+.admin-aide input:checked + .interrupteur::after { transform: translateX(12px); }
+.admin-aide input:focus-visible + .interrupteur { outline: 2px solid var(--petrole); outline-offset: 2px; }
+.admin-lien input {
+  width: 100%; font: inherit; font-size: 13px; padding: 7px 9px; border: 1px solid var(--bord-fort);
+  border-radius: 6px; background: var(--gris); color: var(--texte);
+}
+.admin-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.admin-parcours { margin: 0; padding: 0; list-style: none; display: grid; gap: 12px; counter-reset: etape; }
+.admin-parcours li { display: grid; grid-template-columns: 96px 1fr; gap: 12px; align-items: start; counter-increment: etape; }
+.admin-parcours b::before { content: counter(etape) ". "; color: var(--petrole); }
+.admin-parcours b { font-size: 13.5px; font-weight: 600; }
+.admin-parcours p { font-size: 12.5px; color: var(--texte-2); line-height: 1.4; margin-top: 2px; }
+.admin-parcours .admin-indice { color: var(--ocre-encre); }
+@media (max-width: 640px) {
+  .admin-choix { grid-template-columns: 1fr; }
+  .admin-parcours li { grid-template-columns: 1fr; }
+}

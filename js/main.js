@@ -5,7 +5,8 @@ import { simulate, addNode, addLink, getNode, getLink, removeNode, removeLink, e
   initialModel, VERSION, parseNode, setEquation, nodeVocabulary, usedParams, syncParams, polarites, enCouleur,
   reserves, estEtat, utilise, migrer } from "./model.js";
 import { NOMS_FONCTIONS, surligner, toTex } from "./expr.js";
-import { MISSIONS, ETOILES, evaluer, silhouette } from "./objectifs.js";
+import { MISSIONS, evaluer, silhouette } from "./objectifs.js";
+import { lireAides } from "./aides.js";
 import { createCanvas } from "./canvas.js";
 import { drawChart } from "./chart.js";
 import { shareUrl, readHash, latexDocument, download } from "./share.js";
@@ -13,7 +14,7 @@ import { icone, poserIcones } from "./icones.js";
 
 const KEY = `world-tiers:modele:v${VERSION}`;
 const KEY_MODE = "world-tiers:mode";
-const KEY_PARCOURS = "world-tiers:parcours:v1";
+const KEY_PARCOURS = "world-tiers:parcours:v2";
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const mobile = () => matchMedia("(max-width: 860px)").matches;
@@ -21,6 +22,12 @@ const mobile = () => matchMedia("(max-width: 860px)").matches;
 // Le mode peut être imposé par l'enseignant dans le lien : ?mode=guide ou ?mode=libre.
 const modeImpose = ["guide", "libre"].includes(new URLSearchParams(location.search).get("mode"))
   ? new URLSearchParams(location.search).get("mode") : null;
+
+// Les aides actives, réglées par l'enseignant dans le lien (page admin.html) : ?aides=signes,couleurs,…
+const AIDE = lireAides(location.search);
+// sans l'aide « explications », le message dit ce qui ne va pas, pas quelle flèche tracer
+const message = (err) => (err && !AIDE.explications ? err.replace(/ : tracez .*$/, ".") : err);
+const couleur = (x) => (AIDE.couleurs ? enCouleur(x) : x.tex);
 
 const S = {
   m: null, sel: null, res: null, ghost: null, err: null, hist: [], fut: [],
@@ -77,7 +84,10 @@ const snapshot = () => {
   if (S.hist.length > 80) S.hist.shift();
   S.fut = [];
 };
-const renderCanvas = () => cv.render(S.m, S.sel, { ...polarites(S.m), bad: new Set(S.res?.bad ?? []) });
+const renderCanvas = () => {
+  const pol = polarites(S.m);
+  cv.render(S.m, S.sel, { ...(AIDE.signes ? pol : { boucles: pol.boucles }), bad: new Set(S.res?.bad ?? []) });
+};
 
 function recompute() {
   try { S.res = simulate(S.m); S.err = null; } catch (e) { S.res = null; S.err = e.message; }
@@ -86,12 +96,12 @@ function recompute() {
 
 // ---------- parcours (mode guidé) ----------
 
-// Progression : étape courante, étapes accomplies, étoiles.
+// Progression : étape courante, étapes accomplies.
 // L'enseignant peut faire commencer à une étape : ?etape=5.
 function chargerParcours() {
   let p = null;
   try { p = JSON.parse(localStorage.getItem(KEY_PARCOURS)); } catch { /* rien */ }
-  p = { n: 0, faits: [], etoiles: [], replie: false, ...(p ?? {}) };
+  p = { n: 0, faits: [], replie: false, ...(p ?? {}) };
   const url = new URLSearchParams(location.search);
   const q = +(url.get("etape") ?? url.get("mission"));
   if (q >= 1 && q <= MISSIONS.length) p.n = q - 1;
@@ -100,18 +110,11 @@ function chargerParcours() {
 }
 const sauverParcours = () => { try { localStorage.setItem(KEY_PARCOURS, JSON.stringify(S.parcours)); } catch { /* rien */ } };
 
-let reussite = false;
+let reussite = false, indiceVu = null;
 function verifierMission() {
   if (S.mode !== "guide" || !S.parcours) return;
   const P = S.parcours, M = MISSIONS[P.n];
-  const r = evaluer(S.m, S.res, P.n);
-  if (r.mission && !P.faits.includes(M.id)) { P.faits.push(M.id); reussite = true; }
-  const neuves = r.etoiles.filter((e) => !P.etoiles.includes(e));
-  if (neuves.length) {
-    P.etoiles.push(...neuves);
-    toast(`Étoile trouvée : ${ETOILES.find((e) => e.id === neuves[0]).titre.toLowerCase()}.`);
-  }
-  if (reussite || neuves.length) sauverParcours();
+  if (evaluer(S.m, S.res, P.n) && !P.faits.includes(M.id)) { P.faits.push(M.id); reussite = true; sauverParcours(); }
   renderMission();
 }
 
@@ -121,16 +124,15 @@ function renderMission() {
   box.hidden = S.mode !== "guide" || !P;
   if (box.hidden) return;
   const M = MISSIONS[P.n], fait = P.faits.includes(M.id);
-  const etoiles = ETOILES.map((e) => P.etoiles.includes(e.id) ? `<span title="${esc(e.titre)}">${icone("etoile", "plein")}</span>`
-    : `<span title="Étoile à découvrir">${icone("etoile")}</span>`).join("");
   box.classList.toggle("accomplie", fait);
   box.innerHTML = `<header class="mission-tete">
       <span class="mission-num">Étape ${P.n + 1} / ${MISSIONS.length}</span>
-      <span class="mission-etoiles" aria-label="${P.etoiles.length} étoile(s) sur ${ETOILES.length}">${etoiles}</span>
       <button class="icone-btn" data-replier aria-label="${P.replie ? "Déplier" : "Replier"} l'étape">${icone(P.replie ? "deplier" : "replier")}</button>
     </header>
-    ${P.replie ? "" : `<div class="mission-corps">${silhouette(M.forme)}
-      <div><p class="mission-titre">${esc(M.titre)}</p><p class="mission-detail">${esc(M.detail)}</p></div></div>
+    ${P.replie ? "" : `<div class="mission-corps${AIDE.silhouette ? "" : " sans-silhouette"}">${AIDE.silhouette ? silhouette(M.forme) : ""}
+      <div><p class="mission-titre">${esc(M.titre)}</p><p class="mission-detail">${esc(M.detail)}</p>
+      ${AIDE.indices && !fait ? (indiceVu === M.id ? `<p class="mission-indice">${esc(M.indice)}</p>`
+        : `<button class="btn lien" data-indice>Indice</button>`) : ""}</div></div>
     <footer class="mission-pied">${fait
       ? `<span class="mission-ok">${icone("coche")}Étape franchie</span><p class="mission-ensuite">${esc(M.ensuite)}</p>
          ${P.n < MISSIONS.length - 1 ? `<button class="btn principal" data-suivante>Étape suivante</button>`
@@ -141,6 +143,7 @@ function renderMission() {
   const aller = (k) => { P.n = k; sauverParcours(); verifierMission(); };
   $("[data-replier]", box).addEventListener("click", () => { P.replie = !P.replie; sauverParcours(); renderMission(); });
   $("[data-suivante]", box)?.addEventListener("click", () => aller(P.n + 1));
+  $("[data-indice]", box)?.addEventListener("click", () => { indiceVu = M.id; renderMission(); });
   $("[data-recommencer]", box)?.addEventListener("click", () => { P.faits = []; aller(0); });
 }
 
@@ -220,7 +223,7 @@ function annoncerParams(avant) {
   if (!neufs.length) return false;
   S.params = true;
   const p = S.m.params[neufs[0]];
-  toast(neufs.length === 1 ? `Nouveau paramètre ${p.tex.replace(/[\\{}]/g, "")} : ${p.label.toLowerCase()}`
+  toast(neufs.length === 1 ? `Nouveau paramètre ${p.tex.replace(/[\\{}]/g, "")}${AIDE.legendes ? ` : ${p.label.toLowerCase()}` : ", réglable en bas."}`
     : `${neufs.length} nouveaux paramètres, réglables en bas.`);
   return true;
 }
@@ -408,7 +411,7 @@ function slider(pid) {
   if (!p) return "";
   const pc = ((p.value - p.min) / (p.max - p.min || 1)) * 100;
   return `<div class="curseur">
-    <label for="p-${pid}"><span class="ctex">${tex(p.tex)}</span><span class="clab">${p.label}</span></label>
+    <label for="p-${pid}"><span class="ctex">${tex(p.tex)}</span><span class="clab">${AIDE.legendes || !pid.startsWith("p:") ? p.label : ""}</span></label>
     <output>${fmtNum(p.value, p.pct)}</output>
     <input id="p-${pid}" type="range" min="${p.min}" max="${p.max}" step="${p.step}" value="${p.value}" data-p="${pid}" style="--p:${pc}%">
   </div>`;
@@ -449,18 +452,18 @@ function panelHtml() {
 // ---------- éditeur de l'équation d'une brique ----------
 
 // Le membre de gauche : dC/dt = pour ce qui évolue, P = pour une variable intermédiaire.
-const gauche = (n) => tex(estEtat(n) ? `\\dfrac{d${enCouleur({ tex: n.tex, ref: { id: n.id } })}}{dt} =` : `${enCouleur({ tex: n.tex, ref: { id: n.id } })} =`);
+const gauche = (n) => tex(estEtat(n) ? `\\dfrac{d${couleur({ tex: n.tex, ref: { id: n.id } })}}{dt} =` : `${couleur({ tex: n.tex, ref: { id: n.id } })} =`);
 const calque = (n, texte) => surligner(texte, nodeVocabulary(S.m, n), { reserves: reserves(S.m) })
-  .map((x) => (x.classe ? `<span class="${x.classe}">${esc(x.texte)}</span>` : esc(x.texte))).join("");
+  .map((x) => (x.classe && (AIDE.couleurs || !/grandeur|param/.test(x.classe)) ? `<span class="${x.classe}">${esc(x.texte)}</span>` : esc(x.texte))).join("");
 
 // L'équation mise en forme, si elle est correcte et non vide (sinon on reste en texte).
-const rendu = (n) => { const { e, err } = parseNode(S.m, n); return !err && e ? tex(toTex(e, enCouleur)) : ""; };
+const rendu = (n) => { const { e, err } = parseNode(S.m, n); return !err && e ? tex(toTex(e, AIDE.couleurs ? enCouleur : undefined)) : ""; };
 
 function editorHtml(n) {
   const voc = nodeVocabulary(S.m, n).filter((v) => !v.cache && !v.discret);
-  const err = parseNode(S.m, n).err;
+  const err = message(parseNode(S.m, n).err);
   const r = rendu(n);
-  const puces = (liste, cls) => liste.map((v) => `<button type="button" class="puce-sym ${cls}" data-nom="${esc(v.nom)}">${esc(v.nom)}</button>`).join("");
+  const puces = (liste, cls) => liste.map((v) => `<button type="button" class="puce-sym${AIDE.couleurs ? ` ${cls}` : ""}" data-nom="${esc(v.nom)}">${esc(v.nom)}</button>`).join("");
   const grandeurs = voc.filter((v) => v.ref.id && !v.ref.pid), params = voc.filter((v) => v.ref.pid);
   return `<section class="bloc editeur">
     <div class="eq-ligne"><span class="eq-tete">${gauche(n)}</span>
@@ -473,10 +476,10 @@ function editorHtml(n) {
       <ul class="completion" id="completion" role="listbox" hidden></ul>
     </div></div>
     <p class="note erreur" id="saisie-note">${esc(err ?? "")}</p>
-    <div class="symboles">
+    ${AIDE.symboles ? `<div class="symboles">
       <span class="etiquette">Grandeurs${entreesNote(n)}</span>${puces(grandeurs, "grandeur")}
       ${params.length ? `<span class="etiquette">Paramètres</span>${puces(params, "param")}` : ""}
-    </div>
+    </div>` : ""}
     <p class="note">Un nom nouveau (k, R_max, η…) devient un paramètre, réglable en bas.</p>
   </section>`;
 }
@@ -519,7 +522,7 @@ function bindEditor(panel) {
       avantFrappe ??= avant;
       renderParams();
     }
-    const { err } = parseNode(S.m, n);
+    const err = message(parseNode(S.m, n).err);
     inp.classList.toggle("invalide", !!err);
     inp.setAttribute("aria-invalid", !!err);
     $("#saisie-note", panel).textContent = err ?? "";
@@ -551,7 +554,7 @@ function bindEditor(panel) {
   };
   const propositions = () => {
     const w = motCourant();
-    if (!w) return [];
+    if (!w || !AIDE.completion) return [];
     const fns = w.length >= 2 ? NOMS_FONCTIONS.map((f) => ({ nom: `${f}(`, alias: [f] })) : [];
     return [...voc.filter((v) => !v.cache), ...fns].filter((v) => v.alias.some((x) => x.toLowerCase().startsWith(w.toLowerCase())) && v.nom !== w).slice(0, 6);
   };
@@ -701,7 +704,7 @@ function openSheet(html) {
 const closeSheet = () => { $("#feuille").hidden = true; $("#feuille").innerHTML = ""; };
 
 function openEquations() {
-  const { lines, params } = systemTex(S.m, enCouleur);
+  const { lines, params } = systemTex(S.m, AIDE.couleurs ? enCouleur : undefined);
   const doc = latexDocument(S.m);
   const f = openSheet(`<div class="dialogue">
     ${dialogHead("Équations du modèle")}

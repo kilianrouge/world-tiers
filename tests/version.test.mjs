@@ -3,9 +3,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { attendu } from "../outils/version.mjs";
+import { attendu, PAGES } from "../outils/version.mjs";
 
-test("index.html porte la version des fichiers actuels (sinon : node outils/version.mjs)", () => {
-  const { html } = attendu();
-  assert.ok(html === readFileSync(new URL("../index.html", import.meta.url), "utf8"));
-});
+for (const page of Object.keys(PAGES)) {
+  test(`${page} porte la version des fichiers actuels (sinon : node outils/version.mjs)`, () => {
+    const { html } = attendu(page);
+    assert.ok(html === readFileSync(new URL(`../${page}`, import.meta.url), "utf8"));
+  });
+}

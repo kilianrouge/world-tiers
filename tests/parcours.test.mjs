@@ -5,8 +5,7 @@ import { simulate, addNode, addLink, initialModel, setEquation, getNode } from "
 import { evaluer, MISSIONS } from "../js/objectifs.js";
 
 const n = (id) => MISSIONS.findIndex((M) => M.id === id);
-const ok = (m, id) => evaluer(m, simulate(m), n(id)).mission;
-const etoiles = (m) => evaluer(m, simulate(m), 0).etoiles;
+const ok = (m, id) => evaluer(m, simulate(m), n(id));
 const eq = (m, id, texte) => setEquation(m, getNode(m, id), texte);
 
 test("le parcours, geste par geste", () => {
@@ -25,14 +24,14 @@ test("le parcours, geste par geste", () => {
   addLink(m, { from: "C", to: "R" });
   eq(m, "R", "-C");
   assert.ok(ok(m, "ressource"));
-  assert.ok(!ok(m, "limite"), "pas de rétroaction : C croît toujours");
+  assert.ok(!ok(m, "pic"), "pas de rétroaction : C croît toujours");
 
-  // 3-4. R → C, plafond k R : pic puis effondrement
+  // 3. R → C, plafond k R : pic puis déclin
   addLink(m, { from: "R", to: "C" });
-  assert.ok(!ok(m, "limite"), "la flèche seule ne change rien : R n'est pas encore dans l'équation");
+  assert.ok(!ok(m, "pic"), "la flèche seule ne change rien : R n'est pas encore dans l'équation");
   eq(m, "C", "r C (1 - C/(k R))");
   assert.deepEqual([m.params["p:k"].label, m.params["p:k"].value], ["Part du stock extractible chaque année (ressource)", 0.05]);
-  assert.ok(ok(m, "limite") && ok(m, "effondrement"));
+  assert.ok(ok(m, "pic"));
 
   // 5. ressource renouvelable : C₀ = 0, R₀ = 100 ; g R s'emballe, le plafond R_max stabilise
   m.params["C.base"].value = 0;
@@ -58,7 +57,7 @@ test("le parcours, geste par geste", () => {
 
   // 7. progrès technique, ressource non renouvelable
   eq(m, "R", "-C");
-  assert.ok(ok(m, "effondrement"));
+  assert.ok(ok(m, "pic"));
   addNode(m, "A");
   addLink(m, { from: "A", to: "A" });
   eq(m, "A", "a A");
@@ -69,37 +68,28 @@ test("le parcours, geste par geste", () => {
   eq(m, "C", "r C (1 - C/(k A R))");
   eq(m, "R", "-C/A");
   assert.ok(ok(m, "progres"));
-  assert.deepEqual(etoiles(m), [], "a = 3 % < k : pas de croissance sans fin");
+  assert.ok(!ok(m, "pression"), "pas encore de variable intermédiaire");
 
-  // la même chose, en passant par une variable intermédiaire P = C/(k A R)
-  {
-    const t = JSON.parse(JSON.stringify(m));
-    const P = addNode(t, null, 0, 0, { nom: "Pression", tex: "P", kind: "aux" });
-    for (const s of ["C", "A", "R"]) addLink(t, { from: s, to: "P" });
-    addLink(t, { from: "P", to: "C" });
-    setEquation(t, P, "C/(k A R)");
-    eq(t, "C", "r C (1 - P)");
-    assert.ok(ok(t, "progres"), "A agit sur C à travers P");
-  }
+  // 7. la même dynamique, en passant par une variable intermédiaire P = C/(k A R)
+  const P = addNode(m, null, 0, 0, { nom: "Pression", tex: "P", kind: "aux" });
+  for (const s of ["C", "A", "R"]) addLink(m, { from: s, to: "P" });
+  setEquation(m, P, "C/(k A R)");
+  assert.ok(!ok(m, "pression"), "P existe mais C ne l'utilise pas");
+  const avant = simulate(m).series.C;
+  addLink(m, { from: "P", to: "C" });
+  eq(m, "C", "r C (1 - P)");
+  assert.ok(ok(m, "pression"));
+  assert.ok(ok(m, "progres"), "A agit sur C à travers P");
+  const apres = simulate(m).series.C;
+  assert.ok(Math.abs(apres.at(-1) - avant.at(-1)) < 1e-6 * Math.max(1, avant.at(-1)), "même simulation qu'en un seul bloc");
+});
 
-  // pas d'étoile sans progrès technique : C qui croît sans fin, sans mérite
-  {
-    const t = initialModel(); addNode(t, "R");
-    addLink(t, { from: "C", to: "C" });
-    eq(t, "C", "r C");
-    assert.ok(simulate(t).series.C.at(-1) > 1e6);
-    assert.deepEqual(etoiles(t), []);
-  }
-  // étoile : a > k, croissance sans fin
-  m.params["p:a"].value = 0.06;
-  assert.deepEqual(etoiles(m), ["sans-fin"]);
-  // étoile : demande saturée, la moitié du stock reste en terre (effet rebond évité)
-  m.params["p:a"].value = 0.03;
-  eq(m, "C", "r C min(1 - C/(k A R), 1 - C/C_sat)");
-  assert.equal(m.params["p:C_sat"].value, 30);
-  assert.ok(etoiles(m).includes("preserver"), `S(200) = ${simulate(m).series.R.at(-1)}`);
+test("croître exige la boucle de C, pas seulement une équation qui monte", () => {
+  const m = initialModel();
+  eq(m, "C", "0.1");
+  assert.ok(!ok(m, "croissance"));
 });
 
 test("chaque étape a un titre, une consigne et une silhouette", () => {
-  for (const M of MISSIONS) assert.ok(M.titre && M.detail && M.forme, M.id);
+  for (const M of MISSIONS) assert.ok(M.titre && M.detail && M.forme && M.indice && M.ensuite, M.id);
 });

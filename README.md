@@ -17,7 +17,21 @@ En bas à gauche, l'icône des curseurs (P) affiche ou masque tous les paramètr
 
 Il n'y a pas de brique « paramètre » : les paramètres naissent des équations (voir plus bas).
 
-L'enseignant peut imposer le mode dans le lien : `?mode=guide` ou `?mode=libre`.
+L'enseignant règle la séance sur la page **enseignant** (`admin.html`, <https://kilianrouge.github.io/world-tiers/admin.html>) :
+mode (guidé, libre ou au choix), étape de départ, aides actives. La page fabrique le lien à donner aux élèves ;
+sans serveur, le réglage voyage dans ce lien (`?mode=guide&etape=3&aides=silhouette,couleurs,…`),
+et un modèle partagé par un élève garde les mêmes réglages.
+
+| Aide | Par défaut | Effet |
+|---|---|---|
+| Courbe visée | oui | silhouette de la courbe à obtenir, dans la carte de l'étape |
+| Indices | non | bouton « Indice » : le geste à essayer pour l'étape |
+| Signes des flèches | oui | + / − lus dans les équations, pointillé si la flèche ne sert pas encore |
+| Couleurs | oui | grandeurs et paramètres en deux couleurs dans l'équation |
+| Symboles disponibles | oui | grandeurs et paramètres utilisables, à cliquer sous l'équation |
+| Autocomplétion | oui | noms proposés pendant la frappe |
+| Flèche à tracer | oui | un nom non disponible : le message dit quelle flèche ou boucle tracer (sinon seulement « n'est pas relié ») |
+| Rôle des paramètres | oui | légende lue dans l'équation (« Taux de croissance »…) |
 Application statique (HTML, CSS, JavaScript sans compilation), pensée pour les master classes :
 interface en français, utilisable sur téléphone comme sur ordinateur.
 
@@ -52,6 +66,9 @@ npm test
 | `js/chart.js` | graphe temporel |
 | `js/share.js` | partage par lien, export LaTeX |
 | `js/main.js` | assemblage de l'interface |
+| `js/objectifs.js` | étapes du parcours guidé, leurs critères et silhouettes |
+| `js/aides.js` | aides réglables et lien élève |
+| `admin.html`, `js/admin.js` | page enseignant |
 
 ## Publier sur GitHub Pages
 
@@ -99,22 +116,22 @@ Un paramètre qu'aucune équation n'utilise plus disparaît, sauf si on a bougé
 ## Parcours (mode guidé)
 
 En mode guidé, une carte propose une suite d'étapes, validées automatiquement sur les courbes simulées
-(`js/objectifs.js`). L'élève voit l'étape et la silhouette de la courbe visée, sans indice.
+(`js/objectifs.js`). Chaque étape décrit un comportement à obtenir, jamais l'équation à écrire ;
+selon les aides, l'élève voit aussi la silhouette de la courbe visée et un indice (le geste à essayer).
 Modèle visé (Hubbert de base) : dC/dt = r C (1 − C/(k A R)), dR/dt = −C/A + régénération, dA/dt = a A.
 
 1. Faire croître la consommation (boucle sur C, dC/dt = `r C`)
-2. Faire puiser la consommation dans une ressource (C → R, dR/dt = `-C`)
-3. Limiter l'extraction à ce que permet le stock (R → C, dC/dt = `r C (1 - C/(k R))`, ou P = `C/(k R)` puis `r C (1 - P)`)
-4. Obtenir un pic puis un effondrement
-5. Rendre la ressource renouvelable (boucle sur R ; C₀ = 0, R₀ = 100 : `g R - C` s'emballe, l'élève introduit `R_max`)
-6. Stabiliser la consommation
-7. Ajouter le progrès technique (efficacité A : capacité `k A R`, ressource utilisée `C/A`)
+2. Puiser dans une ressource (C → R, dR/dt = `-C`)
+3. Faire culminer la consommation : pic puis déclin sous la moitié du maximum (R → C, dC/dt = `r C (1 - C/(k R))`)
+4. Rendre la ressource renouvelable (boucle sur R ; C₀ = 0, R₀ = 100 : `g R - C` s'emballe, l'élève introduit `R_max`)
+5. Stabiliser la consommation (C₀ = 1, R₀ = R_max)
+6. Ajouter le progrès technique (efficacité A et sa boucle : capacité `k A R`, ressource utilisée `C/A`)
+7. Nommer la pression sur la ressource (variable intermédiaire P = `C/(k A R)`, utilisée par C : `r C (1 - P)`)
 
-Deux étoiles restent à découvrir sans consigne (croître sans fin sur une ressource épuisable ; laisser une bonne part du stock en terre).
-L'enseignant peut faire commencer à une étape : `?etape=5`.
+L'enseignant choisit l'étape de départ sur la page enseignant (ou `?etape=5` dans le lien).
 
 ## Mise à jour du site
 
-index.html charge chaque fichier avec un numéro de version (empreinte du contenu), pour qu'un navigateur
+index.html et admin.html chargent chaque fichier avec un numéro de version (empreinte du contenu), pour qu'un navigateur
 ne garde jamais un ancien fichier en cache à côté des nouveaux. Après toute modification de `js/` ou `css/` :
 `node outils/version.mjs` (un test échoue tant que ce n'est pas fait).

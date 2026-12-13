@@ -28,7 +28,8 @@ export function decodeModel(s) {
 }
 
 export function shareUrl(m) {
-  return `${location.origin}${location.pathname}#m=${encodeModel(m)}`;
+  // on garde ?mode=…&aides=… : le modèle partagé s'ouvre avec les mêmes réglages de l'enseignant
+  return `${location.origin}${location.pathname}${location.search}#m=${encodeModel(m)}`;
 }
 
 export function readHash() {

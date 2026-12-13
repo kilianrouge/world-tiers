@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>World⅓ · Enseignant</title>
+  <meta name="robots" content="noindex">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%2306646E'/%3E%3Ctext x='16' y='22' font-family='sans-serif' font-weight='600' font-size='15' fill='white' text-anchor='middle'%3E%E2%85%93%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/fira-sans@5/400.min.css">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/fira-sans@5/500.min.css">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/fira-sans@5/600.min.css">
+  <!-- version : écrit par outils/version.mjs, ne pas modifier à la main -->
+  <link rel="stylesheet" href="css/style.css?v=f0aad79f6a">
+  <script type="importmap">{"imports":{"./js/admin.js":"./js/admin.js?v=f0aad79f6a","./js/aides.js":"./js/aides.js?v=f0aad79f6a","./js/calibrage.js":"./js/calibrage.js?v=f0aad79f6a","./js/canvas.js":"./js/canvas.js?v=f0aad79f6a","./js/chart.js":"./js/chart.js?v=f0aad79f6a","./js/expr.js":"./js/expr.js?v=f0aad79f6a","./js/icones.js":"./js/icones.js?v=f0aad79f6a","./js/library.js":"./js/library.js?v=f0aad79f6a","./js/main.js":"./js/main.js?v=f0aad79f6a","./js/model.js":"./js/model.js?v=f0aad79f6a","./js/objectifs.js":"./js/objectifs.js?v=f0aad79f6a","./js/share.js":"./js/share.js?v=f0aad79f6a","./js/solver.js":"./js/solver.js?v=f0aad79f6a","./js/trace.js":"./js/trace.js?v=f0aad79f6a"}}</script>
+  <script type="module" src="js/admin.js?v=f0aad79f6a"></script>
+  <!-- /version -->
+</head>
+<body class="admin">
+  <header class="entete">
+    <h1 class="marque">World<span>⅓</span></h1>
+    <span class="admin-role">Enseignant</span>
+    <nav class="entete-actions"><a class="btn" href="./">Ouvrir l'app</a></nav>
+  </header>
+
+  <main class="admin-page">
+    <p class="admin-intro">Réglez la séance, puis donnez le lien aux élèves. Le réglage voyage dans le lien :
+      rien n'est enregistré sur un serveur, et un modèle partagé par un élève garde les mêmes réglages.</p>
+
+    <form id="reglages" autocomplete="off">
+      <section class="admin-bloc">
+        <h2>Mode</h2>
+        <div class="admin-choix" id="choix-mode">
+          <label><input type="radio" name="mode" value="guide"><b>Guidé</b><span>Le parcours en étapes ; on ajoute les briques de la bibliothèque.</span></label>
+          <label><input type="radio" name="mode" value="libre"><b>Libre</b><span>Pas d'étapes ; on crée aussi ses propres briques.</span></label>
+          <label><input type="radio" name="mode" value=""><b>Au choix des élèves</b><span>L'interrupteur Guidé / Libre reste actif.</span></label>
+        </div>
+        <label class="admin-etape">Commencer à l'étape <select name="etape" id="etape"></select></label>
+      </section>
+
+      <section class="admin-bloc">
+        <h2>Aides</h2>
+        <div id="aides"></div>
+      </section>
+    </form>
+
+    <section class="admin-bloc admin-lien">
+      <h2>Lien élève</h2>
+      <input id="lien" readonly aria-label="Lien à donner aux élèves">
+      <div class="admin-actions">
+        <button class="btn principal" id="copier" type="button">Copier le lien</button>
+        <a class="btn" id="ouvrir" target="_blank" rel="noopener">Ouvrir comme un élève</a>
+        <button class="btn" id="defaut" type="button">Aides par défaut</button>
+      </div>
+      <p class="note" id="statut" role="status" aria-live="polite"></p>
+    </section>
+
+    <section class="admin-bloc">
+      <h2>Le parcours</h2>
+      <ol class="admin-parcours" id="parcours"></ol>
+    </section>
+  </main>
+</body>
+</html>

@@ -1,5 +1,5 @@
 // Le parcours du mode guidé : des étapes, chacune validée sur les courbes simulées.
-// L'élève ne voit que l'étape et la silhouette de la courbe visée : pas d'indice.
+// L'élève voit l'étape et, selon les aides choisies par l'enseignant, la silhouette visée et un indice.
 // Modèle visé (Hubbert de base) :
 //   dC/dt = r C (1 - C/(k A R)),  dR/dt = -C/A + régénération,  dA/dt = a A.
 
@@ -43,48 +43,47 @@ function sansProgres(m) {
   return lire(c, simulate(c));
 }
 
+// Une étape = un comportement à obtenir (titre, detail, silhouette), jamais l'équation à écrire.
+// indice : le geste à essayer, montré seulement si l'enseignant a activé les indices (admin.html).
+// ensuite : la question qui mène à l'étape suivante.
 export const MISSIONS = [
   {
     id: "croissance",
     titre: "Faire croître la consommation",
     detail: "La consommation augmente chaque année d'un même pourcentage.",
+    indice: "Tracez une boucle sur la consommation (crayon, de C vers C) : C devient disponible dans sa propre équation.",
     forme: "expo",
     ensuite: "Mais d'où vient ce qu'on consomme ?",
-    test: ({ C }) => {
-      if (!C || !(C[0] > 0)) return false;
+    test: ({ C, boucle }) => {
+      if (!C || !(C[0] > 0) || !boucle("C")) return false;
       const r1 = Math.log(C[i(10)] / C[0]) / 10, r2 = Math.log(C[i(20)] / C[i(10)]) / 10;
       return r1 > 0.005 && r2 > 0.005 && Math.abs(r1 - r2) <= 0.25 * r1;
     },
   },
   {
     id: "ressource",
-    titre: "Faire puiser la consommation dans une ressource",
-    detail: "Chaque unité consommée est prélevée sur un stock.",
+    titre: "Puiser dans une ressource",
+    detail: "Chaque unité consommée est prélevée sur un stock, qui s'épuise.",
+    indice: "Ajoutez la ressource, puis tracez une flèche de C vers R : la consommation devient disponible dans l'équation de la ressource.",
     forme: "declin",
     ensuite: "La ressource est vide, et pourtant la consommation continue de croître. Est-ce possible ?",
     test: ({ C, R, agitSur }) => !!R && !!C && agitSur("C", "R") && fin(R) < 0.05 * R[0],
   },
   {
-    id: "limite",
-    titre: "Limiter l'extraction à ce que permet le stock",
-    detail: "On ne peut pas extraire chaque année plus qu'une part du stock restant.",
-    forme: "pic",
-    ensuite: "La consommation culmine. Et ensuite ?",
-    test: ({ C, R, ip, Cmax, agitSur }) =>
-      !!R && agitSur("R", "C") && ip < C.length - 20 && fin(C) < 0.9 * Cmax && Cmax > 1.5 * C[0],
-  },
-  {
-    id: "effondrement",
-    titre: "Obtenir un pic puis un effondrement",
-    detail: "Après son pic, la consommation retombe à moins d'un dixième de son maximum.",
+    id: "pic",
+    titre: "Faire culminer la consommation",
+    detail: "On ne peut pas extraire chaque année plus qu'une part du stock restant : la consommation passe par un pic, puis retombe sous la moitié de son maximum.",
+    indice: "Tracez une flèche de R vers C, puis comparez la consommation à une part k du stock (k R) dans son équation.",
     forme: "effondrement",
     ensuite: "Et si la ressource se renouvelait ?",
-    test: ({ C, R, agitSur, Cmax }) => !!R && agitSur("R", "C") && Cmax > 2 * C[0] && fin(C) < 0.1 * Cmax,
+    test: ({ C, R, ip, Cmax, agitSur }) =>
+      !!R && agitSur("R", "C") && ip < C.length - 20 && Cmax > 1.5 * C[0] && fin(C) < 0.5 * Cmax,
   },
   {
     id: "renouvelable",
     titre: "Rendre la ressource renouvelable",
     detail: "Sans consommation (C₀ = 0), une ressource réduite (R₀ = 100) se reconstitue jusqu'à un niveau maximal.",
+    indice: "Réglez C₀ et R₀ dans les paramètres, tracez une boucle sur R. Un nom nouveau tapé dans l'équation, comme R_max, devient un paramètre.",
     forme: "logistique",
     ensuite: "Remettez de la consommation : une ressource intacte part de son niveau maximal.",
     test: ({ C, R, boucle }) =>
@@ -94,6 +93,7 @@ export const MISSIONS = [
     id: "stabiliser",
     titre: "Stabiliser la consommation",
     detail: "Avec de la consommation, celle-ci se maintient à un niveau constant.",
+    indice: "Remettez C₀ à 1 et R₀ au niveau maximal de la ressource, dans les paramètres.",
     forme: "plateau",
     ensuite: "Et sans ressource renouvelable, le progrès technique peut-il prendre le relais ?",
     test: ({ C, R, boucle, Cmax }) =>
@@ -103,8 +103,9 @@ export const MISSIONS = [
     id: "progres",
     titre: "Ajouter le progrès technique",
     detail: "On tire chaque année plus de service d'une même quantité de ressource : le pic recule.",
+    indice: "Ajoutez l'efficacité A et sa boucle, puis une flèche de A vers C ou vers R.",
     forme: "progres",
-    ensuite: "Parcours terminé. Les étoiles restent à trouver.",
+    ensuite: "Dernière étape : rendre le modèle plus facile à lire.",
     test: (x) => {
       const { C, A, boucle, agitSur } = x;
       if (!A || !C || !boucle("A") || fin(A) < 1.2 * A[0] || !(agitSur("A", "C") || agitSur("A", "R"))) return false;
@@ -112,37 +113,31 @@ export const MISSIONS = [
       return x.tp - sans.tp >= 10 || fin(C) > 1.5 * fin(sans.C);
     },
   },
-];
-
-// Étoiles : jamais annoncées à l'avance, découvertes en explorant. Elles portent sur le progrès technique,
-// dans un monde où la ressource ne se renouvelle pas et où le stock freine vraiment la consommation
-// (sans cela, une flèche R → C de signe + suffit à faire croître C sans fin).
-const avecProgres = ({ C, R, A, boucle, agitSur, m, node }) => {
-  if (!C || !R || !A || boucle("R") || !boucle("A") || !agitSur("C", "R") || !(agitSur("A", "C") || agitSur("A", "R"))) return false;
-  // le stock freine : sans progrès, la consommation culmine puis retombe
-  const sans = sansProgres(m);
-  return sans.ip < sans.C.length - 20 && fin(sans.C) < 0.5 * sans.Cmax;
-};
-export const ETOILES = [
   {
-    id: "sans-fin",
-    titre: "Croître sans fin avec une ressource qui ne se renouvelle pas",
-    test: (x) => avecProgres(x) && fin(x.C) >= 0.99 * x.Cmax && fin(x.C) > 10 * x.C[0],
-  },
-  {
-    id: "preserver",
-    titre: "Laisser une bonne part du stock en terre, sans effondrement",
-    test: (x) => avecProgres(x) && fin(x.R) > 0.4 * x.R[0] && x.Cmax > 2 * x.C[0] && fin(x.C) > 0.5 * x.Cmax,
+    id: "pression",
+    titre: "Nommer la pression sur la ressource",
+    detail: "Une variable intermédiaire rapporte la consommation à ce que le stock permet d'extraire ; l'équation de la consommation l'utilise.",
+    indice: "Le + propose « Ou créer une variable intermédiaire… ». Tracez vers elle des flèches depuis C et R, puis une flèche d'elle vers C.",
+    forme: "pression",
+    ensuite: "Parcours terminé. En mode libre, vous pouvez créer vos propres briques.",
+    test: ({ m, C, R, node }) => {
+      const c = node("C"), r = node("R");
+      if (!C || !R || !c || !r) return false;
+      // une variable intermédiaire que l'équation de C utilise, et qui dépend de C et de R
+      const depend = (x, id, vus = new Set()) => {
+        if (vus.has(x.id)) return false;
+        vus.add(x.id);
+        return utilise(m, x, id) || m.nodes.some((y) => y.kind === "aux" && utilise(m, x, y.id) && depend(y, id, vus));
+      };
+      return m.nodes.some((p) => p.kind === "aux" && utilise(m, c, p.id) && depend(p, r.id) && depend(p, c.id));
+    },
   },
 ];
 
-/** Évalue l'étape n et les étoiles sur un modèle simulé. */
+/** Évalue l'étape n sur un modèle simulé : l'étape est-elle franchie ? */
 export function evaluer(m, res, n) {
-  if (!res) return { mission: false, etoiles: [] };
-  let x;
-  try { x = lire(m, res); } catch { return { mission: false, etoiles: [] }; }
-  const ok = (f) => { try { return !!f(x); } catch { return false; } };
-  return { mission: MISSIONS[n] ? ok(MISSIONS[n].test) : false, etoiles: ETOILES.filter((e) => ok(e.test)).map((e) => e.id) };
+  if (!res || !MISSIONS[n]) return false;
+  try { return !!MISSIONS[n].test(lire(m, res)); } catch { return false; }
 }
 
 // Silhouettes des courbes visées (x et y dans [0, 1]) ; fantome : la courbe d'avant, en pointillé.
@@ -155,6 +150,7 @@ export const FORMES = {
   logistique: { y: (x) => 0.08 + 0.92 / (1 + Math.exp(-11 * (x - 0.38))) },
   plateau: { y: (x) => Math.min(1, 0.62 * (1 - Math.exp(-9 * x)) + 0.38 * bosse(x, 0.22, 0.1) + (x > 0.22 ? 0.0 : 0)) },
   progres: { y: (x) => bosse(x, 0.5, 0.17), fantome: (x) => 0.45 * bosse(x, 0.3, 0.12) },
+  pression: { y: (x) => 0.04 + 0.86 * (1 - Math.exp(-7 * x)) },
 };
 
 export function silhouette(nom) {
