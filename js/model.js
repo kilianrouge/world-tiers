@@ -6,7 +6,7 @@
 // reliées à la flèche (sa source, sa cible, ce qu'on a relié à la flèche) et des paramètres.
 // Les paramètres ne sont pas des briques : tout nom nouveau dans un terme en crée un, calibré
 // et légendé automatiquement (calibrage.js) ; il disparaît quand plus aucun terme ne l'utilise.
-// Règle : un stock ne devient jamais négatif (termes négatifs × X/(X+h)).
+// Règle : une grandeur (stock ou variable) ne devient jamais négative (termes négatifs × X/(X+h)).
 
 import { LIB, RELATIONS } from "./library.js";
 import { integrate } from "./solver.js";
@@ -280,16 +280,18 @@ export function compile(m) {
 
   function rhs(t, y) {
     const v = evalAll(y);
-    for (const n of states) if (N[n.id].kind === "stock") v[n.id] = Math.max(0, v[n.id]);
+    for (const n of states) v[n.id] = Math.max(0, v[n.id]);
     const dy = new Float64Array(y.length), der = {};
     const get = (r) => (r.der ? der[r.der] : r.pid ? pv(r.pid) : v[r.id]);
     for (const id of order) {
-      const stock = N[id].kind === "stock";
-      const S = v[id], h = 0.005 * pv(N[id].params.init ?? N[id].params.base);
+      // h : une petite part de la valeur initiale (ou de la bibliothèque, si l'élève a mis 0)
+      const lib = N[id].lib && LIB[N[id].lib], ref = lib && (lib.init ?? lib.base)?.value;
+      // (pour une variable, h infime : la règle n'agit qu'au voisinage de zéro)
+      const S = v[id], h = (N[id].kind === "stock" ? 0.005 : 1e-6) * (Math.abs(pv(N[id].params.init ?? N[id].params.base)) || ref || 1);
       let d = 0;
       for (const f of terms[id]) {
         const x = f(get);
-        d += stock && x < 0 ? (x * S) / (S + h) : x;
+        d += x < 0 ? (x * S) / (S + h) : x;
       }
       der[id] = d;
       dy[idx[id]] = d;
