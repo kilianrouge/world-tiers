@@ -121,10 +121,9 @@ h1, h2, h3, p { margin: 0; }
 .link .stroke { fill: none; stroke-width: 1.6; stroke-linecap: round; }
 /* détourage couleur du fond : là où deux traits se croisent, celui du dessus coupe l'autre */
 .link .detour { fill: none; stroke: var(--scene); stroke-width: 6; stroke-linecap: butt; }
-.link .mod-detour, .link .badge-fond { fill: var(--scene); }
+.link .badge-fond { fill: var(--scene); }
 .link.pos .stroke { stroke: #46585C; }
 .link.neg .stroke { stroke: var(--brique); }
-.link.mod .stroke { stroke: var(--ocre); stroke-dasharray: 4 4; stroke-width: 1.5; }
 .link .halo { fill: none; stroke: var(--petrole); stroke-opacity: .12; stroke-width: 9; stroke-linecap: round; }
 .link .hit { fill: none; stroke: transparent; stroke-width: 20; cursor: pointer; }
 .link.selected .stroke { stroke: var(--petrole); stroke-width: 2.2; }
@@ -137,7 +136,6 @@ h1, h2, h3, p { margin: 0; }
 }
 .link.neg .badge-t { fill: var(--brique); }
 .link.selected .badge-t { fill: var(--petrole); }
-.mod-dot { fill: var(--ocre); }
 .draft { fill: none; stroke: var(--petrole); stroke-width: 2; stroke-linecap: round; stroke-dasharray: 1 5; }
 
 /* ---------- détails ---------- */

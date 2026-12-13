@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { addNode, addLink, initialModel, getNode } from "../js/model.js";
-import { layout, inside, distToPolyline } from "../js/trace.js";
+import { layout, inside, distToPolyline, FUSION } from "../js/trace.js";
 
 // Le modèle complet, avec en plus des flèches qui se font concurrence (R → C, A → C).
 function charge() {
@@ -30,7 +30,9 @@ function pireRecouvrement(m, g) {
     let run = 0;
     for (const p of g[L.id].pts) {
       const pres = distToPolyline(p, g[M.id].pts) < 5;
-      const auBout = L.toLink === M.id && Math.hypot(p[0] - g[L.id].target[0], p[1] - g[L.id].target[1]) < 24;
+      // là où un lien se fond dans sa flèche, les deux traits se confondent : c'est voulu
+      const fusion = (X, Y) => X.toLink === Y.id && Math.hypot(p[0] - g[X.id].target[0], p[1] - g[X.id].target[1]) < FUSION + 10;
+      const auBout = fusion(L, M) || fusion(M, L);
       run = pres && !auBout ? run + 1 : 0;
       if (run > pire.n) pire = { n: run, L: L.id, M: M.id };
     }

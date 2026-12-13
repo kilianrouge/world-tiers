@@ -93,24 +93,26 @@ function boucle(A, deg) {
   return sample(fn, exitT(fn, A, 0, 0.5, 2), 1 - exitT((t) => fn(1 - t), A, 0, 0.5, 4));
 }
 
-// Lien sur une flèche : de la brique jusqu'à un point de la flèche (à la fraction f), courbé de k.
-const ACCROCHES = [0.5, 0.36, 0.64, 0.25, 0.75];
-const COURBURES_LIEN = [0.12, -0.12, 0.26, -0.26, 0.4, -0.4];
+// Lien sur une flèche : il rejoint la flèche et s'y fond, comme un affluent, au point d'accroche f
+// (fraction de la flèche) : il arrive dans le sens de la flèche, tangent à elle. k : courbure du départ.
+const ACCROCHES = [0.45, 0.3, 0.6, 0.2, 0.72];
+const COURBURES_LIEN = [0.1, -0.1, 0.24, -0.24, 0.4, -0.4, 0];
+export const FUSION = 40; // longueur sur laquelle le lien se confond avec la flèche
 function lien(A, hote, f, k) {
-  const n = hote.pts.length - 1, it = Math.round(n * f);
-  const target = hote.pts[it];
+  const n = hote.pts.length - 1, it = Math.min(Math.max(Math.round(n * f), 1), n - 1);
+  const T = hote.pts[it];
+  const [h0, h1] = [hote.pts[it - 1], hote.pts[it + 1]];
+  const hl = Math.hypot(h1[0] - h0[0], h1[1] - h0[1]) || 1, h = [(h1[0] - h0[0]) / hl, (h1[1] - h0[1]) / hl];
   const p0 = [A.x, A.y];
-  const dx = target[0] - p0[0], dy = target[1] - p0[1], d = Math.hypot(dx, dy) || 1;
-  const p2 = [target[0] - (dx / d) * 9, target[1] - (dy / d) * 9];
-  const c = [(p0[0] + p2[0]) / 2 - dy * k, (p0[1] + p2[1]) / 2 + dx * k];
-  const fn = (t) => quad(p0, c, p2, t);
+  const dx = T[0] - p0[0], dy = T[1] - p0[1], d = Math.hypot(dx, dy) || 1;
+  const Lc = Math.min(Math.max(0.45 * d, 30), 110);
+  const c1 = [p0[0] + dx * 0.35 - dy * k, p0[1] + dy * 0.35 + dx * k];
+  const c2 = [T[0] - h[0] * Lc, T[1] - h[1] * Lc];
+  const fn = (t) => cubic(p0, c1, c2, T, t);
   const g = sample(fn, exitT(fn, A, 0, 1, 3), 1);
-  g.target = target;
-  // arriver de biais sur la flèche, pas en glissant le long : cosinus entre l'arrivée et la flèche
-  const [a, b] = [g.pts[g.pts.length - 3], g.pts[g.pts.length - 1]];
-  const [h0, h1] = [hote.pts[Math.max(it - 1, 0)], hote.pts[Math.min(it + 1, n)]];
-  const ux = b[0] - a[0], uy = b[1] - a[1], hx = h1[0] - h0[0], hy = h1[1] - h0[1];
-  g.rasant = Math.abs(ux * hx + uy * hy) / ((Math.hypot(ux, uy) * Math.hypot(hx, hy)) || 1);
+  g.target = T;
+  // une source en aval du point d'accroche obligerait le lien à faire demi-tour
+  g.demiTour = Math.max(0, (-dx * h[0] - dy * h[1]) / d);
   return g;
 }
 
@@ -148,12 +150,12 @@ function gene(g, propre, autres, obs, opts = {}) {
     }
     if (loin(g.box, h.box, PRES)) continue;
     for (let i = 0; i < pts.length; i += 2) {
-      if (opts.hote === id && Math.hypot(pts[i][0] - g.target[0], pts[i][1] - g.target[1]) < 30) continue;
+      if (opts.hote === id && Math.hypot(pts[i][0] - g.target[0], pts[i][1] - g.target[1]) < FUSION + 10) continue;
       const d = distToPolyline(pts[i], h.grossier);
       if (d < PRES) c += 2 * (PRES - d);
     }
   }
-  if (g.rasant > 0.5) c += (g.rasant - 0.5) * 300;
+  if (g.demiTour) c += g.demiTour * 160;
   return c;
 }
 
@@ -228,8 +230,8 @@ export function layout(model) {
   }
   for (const g of Object.values(geom)) {
     g.d = chemin(g.pts);
-    if (g.target) { // le détourage s'arrête avant le bout du lien, sinon il couperait la flèche visée
-      const avant = g.pts.filter((p) => Math.hypot(p[0] - g.target[0], p[1] - g.target[1]) > 24);
+    if (g.target) { // le détourage s'arrête là où le lien se fond dans la flèche, sinon il la couperait
+      const avant = g.pts.filter((p) => Math.hypot(p[0] - g.target[0], p[1] - g.target[1]) > FUSION);
       g.detour = avant.length > 1 ? chemin(avant) : "";
     }
   }

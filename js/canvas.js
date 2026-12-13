@@ -2,7 +2,8 @@
 //   - Sélection : toucher pour sélectionner, glisser une brique pour la déplacer,
 //     glisser dans le vide pour déplacer la vue, double-toucher le vide pour ajouter une brique.
 //   - Lien (crayon) : glisser d'une brique à une autre = flèche ; revenir sur la brique = boucle ;
-//     d'une brique, lâcher sur une flèche = rendre son symbole disponible dans le terme.
+//     d'une brique, lâcher sur une flèche = rendre son symbole disponible dans le terme
+//     (le lien est alors tracé comme un affluent qui rejoint la flèche).
 // Zoom : pincement, ou Ctrl/Cmd + molette.
 
 import { SIZE, inside, distToPolyline, layout } from "./trace.js";
@@ -122,18 +123,18 @@ export function createCanvas(svg, cb) {
       const g = geom[L.id];
       if (!g) continue;
       const kind = kinds[L.id];
-      const cls = kind === "modulation" ? "mod" : L.sign < 0 ? "neg" : "pos";
+      // un lien prend la couleur de la flèche dans laquelle il se fond
+      const signe = kind === "modulation" ? model.links.find((H) => H.id === L.toLink)?.sign ?? 1 : L.sign;
+      const cls = (kind === "modulation" ? "mod " : "") + (signe < 0 ? "neg" : "pos");
       const isSel = sel?.type === "link" && sel.id === L.id;
       const grp = el("g", { class: `link ${cls}${bad.has(L.id) ? " invalide" : ""}${isSel ? " selected" : ""}${hoverTarget === L.id ? " target" : ""}`, "data-link": L.id }, gLinks);
       // détourage : coupe les traits déjà dessinés, un croisement se lit (pas au bout d'un lien, qui couperait sa flèche)
       el("path", { d: g.detour ?? g.d, class: "detour" }, grp);
       if (isSel || hoverTarget === L.id) el("path", { d: g.d, class: "halo" }, grp);
-      el("path", { d: g.d, class: "stroke", "marker-end": `url(#tip-${isSel ? "sel" : cls})` }, grp);
+      // un lien sur une flèche se fond en elle : pas de pointe, c'est la flèche qui la porte
+      el("path", { d: g.d, class: "stroke", ...(kind === "modulation" ? {} : { "marker-end": `url(#tip-${isSel ? "sel" : cls})` }) }, grp);
       el("path", { d: g.d, class: "hit" }, grp);
-      if (kind === "modulation") {
-        el("circle", { cx: g.target[0], cy: g.target[1], r: 6.5, class: "mod-detour" }, grp);
-        el("circle", { cx: g.target[0], cy: g.target[1], r: 4.5, class: "mod-dot" }, grp);
-      } else if (g.signe) {
+      if (kind !== "modulation" && g.signe) {
         // signe à côté du trait, à l'endroit le plus dégagé (voir trace.js)
         el("circle", { cx: g.signe[0], cy: g.signe[1], r: 7.5, class: "badge-fond" }, grp);
         const t = el("text", { x: g.signe[0], y: g.signe[1] + 5.5, "text-anchor": "middle", class: "badge-t" }, grp);
