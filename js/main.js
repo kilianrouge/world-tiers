@@ -2,7 +2,7 @@
 
 import { LIB } from "./library.js";
 import { simulate, addNode, addLink, getNode, getLink, linkKind, removeNode, removeLink,
-  equations, systemTex, fmtNum, initialModel, VERSION, parseLink, setExpr, linkVocabulary, usedParams, syncParams } from "./model.js";
+  equations, systemTex, fmtNum, initialModel, loopOf, VERSION, parseLink, setExpr, linkVocabulary, usedParams, syncParams } from "./model.js";
 import { NOMS_FONCTIONS } from "./expr.js";
 import { MISSIONS, ETOILES, evaluer, silhouette } from "./objectifs.js";
 import { createCanvas } from "./canvas.js";
@@ -42,12 +42,12 @@ const KINDS = { boucle: "Boucle", terme: "Flèche vers un stock", facteur: "Flè
 // ---------- état ----------
 
 let toastTimer = null;
-function toast(msg) {
+function toast(msg, duree = 2200) {
   const t = $("#toast");
   t.textContent = msg;
   t.classList.add("vu");
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => t.classList.remove("vu"), 2200);
+  toastTimer = setTimeout(() => t.classList.remove("vu"), duree);
 }
 
 function load() {
@@ -235,7 +235,16 @@ function onLink(spec) {
   S.hist.push(before);
   S.fut = [];
   S.sel = { type: "link", id: spec.toLink ?? r.link.id };
-  if (!annoncerParams(avant) && spec.toLink) toast(`${getNode(S.m, spec.from).nom} : symbole disponible dans le terme.`);
+  const A = getNode(S.m, spec.from), B = spec.to && getNode(S.m, spec.to);
+  // Une flèche A → B s'ajoute à la croissance de B : pour la freiner, A doit être reliée à la boucle de B.
+  const conseil = B && spec.from !== spec.to && loopOf(S.m, B.id)
+    ? `Cette flèche s'ajoute à la boucle de ${B.nom.toLowerCase()}. Pour que ${A.nom.toLowerCase()} freine sa croissance, tirez plutôt un lien de ${A.nom.toLowerCase()} jusqu'à la boucle.`
+    : null;
+  if (conseil) { annoncerParams(avant); toast(conseil, 6000); }
+  else if (!annoncerParams(avant) && spec.toLink) {
+    const T = getLink(S.m, spec.toLink);
+    toast(`${A.nom} : symbole disponible dans le terme de ${T.from === T.to ? "la boucle" : "la flèche"}.`);
+  }
   S.ghost = null;
   refresh();
 }

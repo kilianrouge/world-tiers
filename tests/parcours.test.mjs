@@ -67,6 +67,13 @@ test("le parcours, geste par geste", () => {
   assert.ok(ok(m, "progres"));
   assert.deepEqual(etoiles(m), [], "a = 3 % < k : pas de croissance sans fin");
 
+  // pas d'étoile sans progrès technique : une flèche R → C positive fait croître C sans fin, sans mérite
+  {
+    const t = initialModel(); addNode(t, "R");
+    addLink(t, { from: "C", to: "C" }); addLink(t, { from: "C", to: "R" }); addLink(t, { from: "R", to: "C" });
+    assert.ok(simulate(t).series.C.at(-1) > 1e6);
+    assert.deepEqual(etoiles(t), []);
+  }
   // étoile : a > k, croissance sans fin
   m.params["p:a"].value = 0.06;
   assert.deepEqual(etoiles(m), ["sans-fin"]);

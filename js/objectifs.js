@@ -78,7 +78,7 @@ export const MISSIONS = [
     forme: "pic",
     indices: [
       "Peut-on extraire en un an tout ce qui reste sous terre ?",
-      "Reliez R à la boucle de C : R devient disponible dans son terme.",
+      "Avec le crayon, tirez un lien de R et lâchez-le sur la boucle de C : R devient disponible dans le terme de la boucle.",
       "r C (1 - C/(k R)) : la croissance s'arrête quand C atteint k R, la part extractible du stock.",
     ],
     ensuite: "La consommation culmine. Et ensuite ?",
@@ -146,19 +146,25 @@ export const MISSIONS = [
   },
 ];
 
-// Étoiles : jamais annoncées à l'avance, découvertes en explorant.
+// Étoiles : jamais annoncées à l'avance, découvertes en explorant. Elles portent sur le progrès technique,
+// dans un monde où la ressource ne se renouvelle pas et où le stock freine vraiment la consommation
+// (sans cela, une flèche R → C de signe + suffit à faire croître C sans fin).
+const avecProgres = ({ C, R, A, boucle, agitSur, m, node }) => {
+  if (!C || !R || !A || boucle("R") || !boucle("A") || !agitSur("C", "R") || !(agitSur("A", "C") || agitSur("A", "R"))) return false;
+  // le stock freine : sans progrès, la consommation culmine puis retombe
+  const sans = sansProgres(m);
+  return sans.ip < sans.C.length - 20 && fin(sans.C) < 0.5 * sans.Cmax;
+};
 export const ETOILES = [
   {
     id: "sans-fin",
     titre: "Croître sans fin avec une ressource qui ne se renouvelle pas",
-    test: ({ C, R, boucle, agitSur, Cmax }) =>
-      !!R && !boucle("R") && agitSur("C", "R") && agitSur("R", "C") && fin(C) >= 0.99 * Cmax && fin(C) > 10 * C[0],
+    test: (x) => avecProgres(x) && fin(x.C) >= 0.99 * x.Cmax && fin(x.C) > 10 * x.C[0],
   },
   {
     id: "preserver",
     titre: "Laisser une bonne part du stock en terre, sans effondrement",
-    test: ({ C, R, boucle, agitSur, Cmax }) =>
-      !!R && !boucle("R") && agitSur("C", "R") && agitSur("R", "C") && fin(R) > 0.4 * R[0] && Cmax > 2 * C[0] && fin(C) > 0.5 * Cmax,
+    test: (x) => avecProgres(x) && fin(x.R) > 0.4 * x.R[0] && x.Cmax > 2 * x.C[0] && fin(x.C) > 0.5 * x.Cmax,
   },
 ];
 

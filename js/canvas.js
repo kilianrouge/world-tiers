@@ -243,7 +243,7 @@ export function createCanvas(svg, cb) {
     return null;
   };
   const linkAt = (p) => {
-    let best = null, bd = 14 * scale();
+    let best = null, bd = 18 * scale(); // tolérance large : on lâche souvent un lien sur une boucle
     for (const L of model.links) {
       const g = geom[L.id];
       if (!g) continue;
