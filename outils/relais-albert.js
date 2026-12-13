@@ -11,14 +11,37 @@
 //        ALBERT_KEY  (secret)  la clé de l'API Albert
 //        ORIGINES    (texte, facultatif)  sites autorisés, séparés par des virgules
 //                    par défaut : https://kilianrouge.github.io,http://127.0.0.1:8737
-//        MODELE      (texte, facultatif)  par défaut : albert-large
+//        MODELE      (texte, facultatif)  par défaut : choisi dans la liste d'Albert (openweight-medium de
+//                    préférence) ; https://….workers.dev/modeles montre la liste et le modèle choisi
 //   3. Copier l'adresse du Worker (https://….workers.dev) dans la page enseignant, rubrique Albert.
 //
 // Tester sans navigateur :
 //   curl -X POST https://….workers.dev -H 'Origin: https://kilianrouge.github.io' \
 //     -H 'content-type: application/json' -d '{"parametre":"b","equation":"dC/dt = r C - b C^2","briques":[]}'
 
-const API = "https://albert.api.etalab.gouv.fr/v1/chat/completions";
+const BASE = "https://albert.api.etalab.gouv.fr/v1";
+const API = `${BASE}/chat/completions`;
+// par ordre de préférence (alias d'Albert, stables quand les modèles changent) : un modèle généraliste
+// qui répond sans long raisonnement préalable, puis les autres tailles
+const PREFERES = ["openweight-medium", "openweight-large", "openweight-small", "albert-large", "albert-small"];
+const ECARTES = /ocr|code|embed|rerank|whisper/i;
+let candidats = null; // gardés par l'instance : la liste n'est demandée qu'une fois
+
+// les modèles à essayer, dans l'ordre : MODELE s'il est réglé, sinon les modèles de texte de la clé,
+// les préférés d'abord. Si l'un refuse (quota du jour, modèle retiré), le relais passe au suivant.
+async function modeles(env, cle) {
+  if (env.MODELE) return [env.MODELE];
+  if (candidats) return candidats;
+  const rep = await fetch(`${BASE}/models`, { headers: { Authorization: `Bearer ${cle}` } });
+  if (!rep.ok) throw new Error(`liste des modèles : Albert a répondu ${rep.status}`);
+  const liste = (await rep.json())?.data ?? [];
+  const texte = liste.filter((m) => (!m.type || /text-generation|image-text-to-text/.test(m.type))
+    && ![m.id, ...(m.aliases ?? [])].some((x) => ECARTES.test(x)));
+  const rang = (m) => { const i = PREFERES.findIndex((n) => m.id === n || (m.aliases ?? []).includes(n)); return i < 0 ? 99 : i; };
+  candidats = texte.sort((a, b) => rang(a) - rang(b)).map((m) => m.id);
+  if (!candidats.length) throw new Error("aucun modèle de texte disponible pour cette clé");
+  return candidats;
+}
 const PAR_MINUTE = 30; // questions par adresse IP et par minute (au mieux : compteur propre à chaque instance)
 const vus = new Map();
 
@@ -28,6 +51,8 @@ function consigne(q) {
   const briques = (Array.isArray(q.briques) ? q.briques : []).slice(0, 12).map((b) =>
     `- ${court(b.nom, 40)} (${court(b.symbole, 12)}, ${court(b.type, 24)}${b.initiale != null ? `, valeur initiale ${Number(b.initiale)}` : ""})` +
     (b.equation ? ` : ${court(b.equation)}` : "")).join("\n");
+  const autres = (Array.isArray(q.parametres) ? q.parametres : []).slice(0, 12).map((x) =>
+    `- ${court(x.symbole, 12)} = ${Number(x.valeur)}${x.legende ? ` (${court(x.legende, 60)})` : ""}`).join("\n");
   const p = q.proposition ?? {};
   return [
     "Tu aides des étudiants de master qui construisent un petit modèle de dynamique des systèmes",
@@ -35,6 +60,11 @@ function consigne(q) {
     `Le paramètre « ${court(q.parametre, 20)} » apparaît dans l'équation : ${court(q.equation)}`,
     "Les briques du modèle :",
     briques || "(aucune)",
+    autres ? `Les autres paramètres de cette équation :\n${autres}` : "",
+    "Choisis la valeur pour que, avec ces valeurs, chaque terme de l'équation compte sans écraser les autres,",
+    "et que la dynamique reste visible sur 200 ans : une valeur qui fige la grandeur à sa valeur initiale",
+    "(équilibre atteint dès le départ) ou qui la fait exploser en quelques années est mauvaise.",
+    "Raisonne sur l'équilibre ou l'ordre de grandeur des termes avant de répondre.",
     p.label ? `Proposition automatique, peut-être fausse : « ${court(p.label, 90)} », valeur ${Number(p.value)}, plage [${Number(p.min)} ; ${Number(p.max)}].` : "",
     "Donne : une légende courte en français qui dit le rôle du paramètre à sa place dans l'équation",
     "(au plus 8 mots, suivie entre parenthèses du nom en minuscules de la brique concernée),",
@@ -45,18 +75,27 @@ function consigne(q) {
   ].filter(Boolean).join("\n");
 }
 
+// le dernier objet JSON du texte qui porte une légende (le modèle peut raisonner avant, ou entourer de ```json)
 function lireJson(texte) {
-  const m = String(texte).match(/\{[\s\S]*\}/);
-  if (!m) return null;
-  try { return JSON.parse(m[0]); } catch { return null; }
+  const t = String(texte ?? "").replace(/<think>[\s\S]*?<\/think>/g, "");
+  const objets = t.match(/\{[^{}]*\}/g) ?? [];
+  for (const o of objets.reverse()) {
+    try { const r = JSON.parse(o); if (r && "label" in r) return r; } catch { /* suivant */ }
+  }
+  return null;
 }
 
+const nombre = (x) => Number(String(x ?? "").replace(",", ".").replace(/[%\s]/g, ""));
 function propre(r) {
   if (!r) return null;
   const label = court(r.label, 90).replace(/[<>]/g, "").trim();
-  const [value, min, max] = [r.value, r.min, r.max].map(Number);
-  if (!label || ![value, min, max].every(isFinite) || min > value || value > max || min === max) return null;
-  return { label, value, min, max, pct: !!r.pct };
+  let [value, min, max] = [r.value, r.min, r.max].map(nombre);
+  if (!label || !isFinite(value)) return null;
+  // une plage incohérente se répare : elle doit contenir la valeur
+  if (!isFinite(min) || min > value) min = value >= 0 ? 0 : 4 * value;
+  if (!isFinite(max) || max <= value) max = value > 0 ? 4 * value : Math.max(1, -value);
+  if (max <= min) return null;
+  return { label, value, min, max, pct: r.pct === true || r.pct === "true" };
 }
 
 export default {
@@ -74,6 +113,16 @@ export default {
     const repondre = (corps, statut = 200) => new Response(JSON.stringify(corps), { status: statut, headers: entetes });
 
     if (req.method === "OPTIONS") return new Response(null, { status: permise ? 204 : 403, headers: entetes });
+    // GET /modeles : les modèles de texte que la clé peut utiliser, et celui qui est choisi (pour régler MODELE)
+    if (req.method === "GET" && new URL(req.url).pathname === "/modeles") {
+      if (!env.ALBERT_KEY) return repondre({ erreur: "clé Albert absente (variable ALBERT_KEY)" }, 500);
+      const r = await fetch(`${BASE}/models`, { headers: { Authorization: `Bearer ${env.ALBERT_KEY}` } });
+      if (!r.ok) return repondre({ erreur: `Albert a répondu ${r.status}` }, 502);
+      const liste = ((await r.json())?.data ?? []).map((m) => ({ id: m.id, type: m.type, aliases: m.aliases }));
+      let ordre = [];
+      try { ordre = await modeles(env, env.ALBERT_KEY); } catch { /* rien */ }
+      return repondre({ ordre, modeles: liste });
+    }
     if (!permise) return repondre({ erreur: "origine non autorisée" }, 403);
     if (req.method !== "POST") return repondre({ erreur: "POST seulement" }, 405);
     if (!env.ALBERT_KEY) return repondre({ erreur: "clé Albert absente (variable ALBERT_KEY)" }, 500);
@@ -90,22 +139,31 @@ export default {
     try { q = JSON.parse(brut); } catch { return repondre({ erreur: "JSON invalide" }, 400); }
     if (!q?.parametre || !q?.equation) return repondre({ erreur: "parametre et equation requis" }, 400);
 
-    const rep = await fetch(API, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${env.ALBERT_KEY}`, "content-type": "application/json" },
-      body: JSON.stringify({
-        model: env.MODELE ?? "albert-large",
-        temperature: 0.2,
-        max_tokens: 300,
-        messages: [
-          { role: "system", content: "Tu es un modélisateur rigoureux. Tu réponds uniquement en JSON valide." },
-          { role: "user", content: consigne(q) },
-        ],
-      }),
-    });
-    if (!rep.ok) return repondre({ erreur: `Albert a répondu ${rep.status}` }, 502);
-    const donnees = await rep.json();
-    const r = propre(lireJson(donnees?.choices?.[0]?.message?.content));
-    return r ? repondre(r) : repondre({ erreur: "réponse d'Albert inutilisable" }, 502);
+    let ordre;
+    try { ordre = await modeles(env, env.ALBERT_KEY); } catch (e) { return repondre({ erreur: e.message }, 502); }
+    const echecs = [];
+    for (const nom of ordre.slice(0, 3)) {
+      const rep = await fetch(API, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${env.ALBERT_KEY}`, "content-type": "application/json" },
+        body: JSON.stringify({
+          model: nom,
+          temperature: 0.2,
+          max_tokens: 1200, // un modèle qui raisonne d'abord a besoin de place
+          messages: [
+            { role: "system", content: "Tu es un modélisateur rigoureux. Tu réponds uniquement en JSON valide." },
+            { role: "user", content: consigne(q) },
+          ],
+        }),
+      });
+      if (rep.status === 401 || rep.status === 403) return repondre({ erreur: `clé refusée par Albert (${rep.status})` }, 502);
+      if (!rep.ok) { echecs.push(`${nom} : ${rep.status} ${court(await rep.text(), 120)}`); continue; }
+      const contenu = (await rep.json())?.choices?.[0]?.message?.content;
+      const r = propre(lireJson(contenu));
+      if (r) return repondre(r);
+      echecs.push(`${nom} : réponse inutilisable ${court(contenu, 120)}`);
+    }
+    candidats = null; // relire la liste la prochaine fois
+    return repondre({ erreur: `Albert n'a pas pu répondre. ${echecs.join(" · ")}` }, 502);
   },
 };

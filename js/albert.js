@@ -33,6 +33,9 @@ export function question(m, pid, { paramsDe, estEtat, valeurInitiale }) {
       initiale: estEtat(n) ? valeurInitiale(m, n) : null,
       equation: n.expr ? `${membre(n)} = ${n.expr}` : "",
     })),
+    // les autres paramètres de la même équation : leur valeur compte pour régler celui-ci (r pour b dans r C - b C²)
+    parametres: B ? [...new Set(paramsDe(m, B))].filter((k) => k !== pid && m.params[k]).map((k) => ({
+      symbole: texte(m.params[k].tex), valeur: m.params[k].value, legende: m.params[k].label })) : [],
     proposition: { label: P.label, value: P.value, min: P.min, max: P.max, pct: !!P.pct },
   };
 }

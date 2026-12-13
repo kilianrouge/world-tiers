@@ -30,6 +30,7 @@ test("question : le paramètre, son équation, le modèle", () => {
   assert.equal(q.parametre, "b");
   assert.equal(q.equation, "dC/dt = r C - b C^2");
   assert.deepEqual(q.briques, [{ nom: "Consommation", symbole: "C", type: "variable", initiale: 1, equation: "dC/dt = r C - b C^2" }]);
+  assert.deepEqual(q.parametres, [{ symbole: "r", valeur: 0.03, legende: "Taux de croissance (consommation)" }], "la valeur de r aide à régler b");
   assert.equal(m.params["p:b"].sur, false, "b C² : le calibrage local n'est pas sûr, Albert sera consulté");
 });
 
@@ -38,6 +39,11 @@ async function viaRelais(corps, { origine = "https://kilianrouge.github.io", con
   const vrai = globalThis.fetch;
   let envoye = null;
   globalThis.fetch = async (url, init) => {
+    if (url.endsWith("/models")) return new Response(JSON.stringify({ data: [
+      { id: "deepseek-v4-flash", type: "text-generation", aliases: ["openweight-code"] },
+      { id: "ministral-8b", type: "text-generation", aliases: ["openweight-small"] },
+      { id: "gemma-4-31b-it", type: "text-generation", aliases: ["openweight-medium"] },
+      { id: "BAAI/bge-m3", type: "text-embeddings-inference" }] }));
     envoye = { url, init: { ...init, body: JSON.parse(init.body) } };
     return new Response(JSON.stringify({ choices: [{ message: { content: contenu } }] }), { status: 200 });
   };
@@ -57,7 +63,7 @@ test("relais : consigne écrite par le relais, clé gardée, réponse nettoyée"
   assert.deepEqual(json, { label: "Coefficient d'encombrement (consommation)", value: 0.001, min: 0, max: 0.01, pct: false });
   assert.equal(envoye.url, "https://albert.api.etalab.gouv.fr/v1/chat/completions");
   assert.equal(envoye.init.headers.Authorization, "Bearer cle-test");
-  assert.equal(envoye.init.body.model, "albert-large");
+  assert.equal(envoye.init.body.model, "gemma-4-31b-it", "le modèle généraliste, lu dans la liste d'Albert (pas le modèle de code)");
   assert.match(envoye.init.body.messages[1].content, /dC\/dt = r C - b C\^2/);
 });
 
@@ -73,7 +79,7 @@ test("client → relais → client, de bout en bout", async () => {
   const r = await demander("https://relais.test/", { parametre: "b", equation: "dC/dt = r C - b C^2", briques: [] }, {
     fetch: async (url, init) => {
       const vrai = globalThis.fetch;
-      globalThis.fetch = async () => new Response(JSON.stringify({ choices: [{ message: { content:
+      globalThis.fetch = async (u) => u.endsWith("/models") ? new Response(JSON.stringify({ data: [{ id: "albert-large", type: "text-generation" }] })) : new Response(JSON.stringify({ choices: [{ message: { content:
         '{"label": "Coefficient d\'encombrement (consommation)", "value": 0.001, "min": 0, "max": 0.01, "pct": false}' } }] }));
       try {
         return await relais.fetch(new Request(url, { ...init, headers: { ...init.headers, Origin: "https://kilianrouge.github.io" } }), { ALBERT_KEY: "k" });
