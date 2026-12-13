@@ -355,11 +355,10 @@ const cv = createCanvas($("#canvas"), {
 
 // Sur le site principal, chaque élève a une session : son modèle et son étape partent vers la page
 // enseignant (visibles 24 h) ; les réglages de l'enseignant arrivent en direct. Nom par défaut « Héron 27 »,
-// que l'élève peut changer (badge en haut) ; avec le lien bis (?nom), il doit taper son nom avant de commencer.
-// L'élève peut aussi refuser le partage.
+// que l'élève peut changer (badge en haut). Si l'enseignant l'exige (page enseignant, « Nom obligatoire »),
+// l'élève doit taper son nom avant de continuer. L'élève peut aussi refuser le partage.
 const KEY_SESSION = "world-tiers:session";
 const SESSION = !PROJECTION && (location.hostname === SITE || URLQ.has("serveur"));
-const NOM_EXIGE = URLQ.has("nom");
 const SERVEUR = serveurDe(location.search);
 let lien = null, envoiTimer = null, etatSession = "";
 const MOI = (() => {
@@ -383,6 +382,7 @@ function appliquerConfig(c) {
   Object.assign(AIDE, c.aides ?? LIEN.aides);
   RELAIS = c.albert ? lireRelais(`?albert=${encodeURIComponent(c.albert)}`) : LIEN.relais;
   S.classe = { masquees: new Set(c.masquees ?? []), imposee: c.imposee ?? null };
+  demanderNomSiExige(!!c.nomExige);
   const quoi = calerParcours();
   if (quoi === "impose") toast(`L'enseignant propose à toute la classe l'étape « ${MISSIONS[S.parcours.n].titre} ». Votre modèle est gardé : vous pouvez y revenir.`, 6000);
   if (quoi === "rendu") toast("Vous reprenez votre étape et votre modèle.", 4000);
@@ -402,9 +402,16 @@ function badgeSession() {
       refuse: "Serveur indisponible" }[etatSession] ?? "Connexion…";
 }
 
+// Nom obligatoire : la fenêtre du nom s'ouvre (et ne se ferme qu'une fois le nom tapé) ; si l'enseignant
+// retire l'obligation, elle se ferme.
+function demanderNomSiExige(exige) {
+  const bloque = !$("#feuille").hidden && $("#feuille").dataset.bloque;
+  if (exige && !MOI.nomChoisi && !bloque) dialogueNom(true);
+  else if (!exige && bloque) closeSheet();
+}
+
 function demarrer() {
   if (!SESSION || MOI.refus) return;
-  if (NOM_EXIGE && !MOI.nomChoisi) return dialogueNom(true);
   lien?.fermer();
   lien = connecter(urlWs(SERVEUR, "eleve", { id: MOI.id, nom: monNom(), choisi: MOI.nomChoisi ? 1 : 0 }), {
     message: (m) => { if (m.t === "config") appliquerConfig(m.config); },

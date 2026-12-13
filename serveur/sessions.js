@@ -4,7 +4,7 @@
 // son modèle et son étape y arrivent à chaque changement. Une session sans activité depuis 24 h est effacée.
 // L'enseignant (WebSocket /admin, puis message { t: "auth", cle }) voit les sessions des dernières 24 h,
 // peut en retirer de la liste, et règle l'app pour tous : mode, aides, relais Albert, étapes masquées,
-// étape imposée. La clé est un secret du Worker : npx wrangler secret put CLE_ENSEIGNANT --name world-tiers-salle
+// étape imposée, nom obligatoire. La clé est un secret du Worker : npx wrangler secret put CLE_ENSEIGNANT --name world-tiers-salle
 //
 // Déploiement : cd serveur && npx wrangler deploy (voir wrangler.jsonc). Essai local : npx wrangler dev
 // (clé d'essai dans serveur/.dev.vars, non publié).
@@ -18,7 +18,7 @@ const AIDES = ["silhouette", "indices", "signes", "couleurs", "symboles", "compl
 
 // ---------- fonctions pures (testées sans Cloudflare) ----------
 
-export const CONFIG_DEFAUT = { mode: "", aides: null, albert: "", masquees: [], imposee: null };
+export const CONFIG_DEFAUT = { mode: "", aides: null, albert: "", masquees: [], imposee: null, nomExige: false };
 
 /** Une configuration vérifiée : tout champ inattendu est ignoré. */
 export function nettoyerConfig(c = {}) {
@@ -30,6 +30,7 @@ export function nettoyerConfig(c = {}) {
     albert: typeof c.albert === "string" && /^https:\/\/[^\s"<>]{1,200}$/.test(c.albert) ? c.albert : "",
     masquees: Array.isArray(c.masquees) ? [...new Set(c.masquees.filter(ident))].slice(0, 40) : [],
     imposee: ident(c.imposee) ? c.imposee : null,
+    nomExige: c.nomExige === true, // chaque élève doit taper son nom avant de commencer
   };
 }
 

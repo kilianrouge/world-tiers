@@ -22,13 +22,13 @@ le travail des élèves. Chaque élève qui ouvre l'app sur le site a une **sess
 par session (en ligne ou non, étape, aperçu des courbes et des équations) ; un clic ouvre le modèle en grand, mis à jour
 en direct, pour le projeter (bouton plein écran). Une croix retire une session de la liste (« les remettre » les rend).
 
-Deux liens élèves : le **lien principal** (nom par défaut « Héron 27 », que l'élève peut changer en cliquant sur le badge
-en haut) et le **lien bis** (`?nom`), qui oblige à taper son nom avant de commencer. Depuis le badge, l'élève peut aussi
-refuser le partage de son modèle.
+Un seul lien, celui du site. L'élève reçoit un nom par défaut (« Héron 27 »), qu'il peut changer en cliquant sur le badge
+en haut ; depuis ce badge, il peut aussi refuser le partage de son modèle.
 
 Le menu latéral (bouton en haut à gauche, s'ouvre et se ferme) :
 
 - **Accès** : la clé enseignant (secret du serveur, voir plus bas) ;
+- **Élèves** : **nom obligatoire** (chaque élève sans nom doit le taper avant de continuer) ;
 - **Parcours** : cliquer sur une étape ouvre son modèle sur l'écran de l'enseignant, au **point de départ** ou à la
   **solution** (`js/etapes.js`) ; masquer ou remettre une étape ; **imposer** une étape à tous : chaque élève passe à cette
   étape avec son modèle de départ, son étape et son modèle sont gardés et un bouton l'y ramène quand il veut ; il peut aussi

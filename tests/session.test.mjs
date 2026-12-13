@@ -20,7 +20,10 @@ test("nom par défaut : stable et lisible", () => {
 test("configuration : seuls les champs attendus passent", () => {
   const c = nettoyerConfig({ mode: "guide", imposee: "pic", masquees: ["pression", "pression", "<x>"], aides: { signes: 1 },
     albert: "javascript:alert(1)", pirate: true });
-  assert.deepEqual(Object.keys(c).sort(), ["aides", "albert", "imposee", "masquees", "mode"]);
+  assert.deepEqual(Object.keys(c).sort(), ["aides", "albert", "imposee", "masquees", "mode", "nomExige"]);
+  assert.equal(c.nomExige, false);
+  assert.equal(nettoyerConfig({ nomExige: true }).nomExige, true);
+  assert.equal(nettoyerConfig({ nomExige: "oui" }).nomExige, false);
   assert.equal(c.mode, "guide");
   assert.equal(c.imposee, "pic");
   assert.deepEqual(c.masquees, ["pression"]);

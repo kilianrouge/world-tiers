@@ -523,7 +523,6 @@ body.projection .marque { visibility: hidden; }
 .acces-ok { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 13px; }
 .acces-erreur { color: var(--brique); margin-top: 8px; }
 .acces-erreur code { color: var(--texte); word-break: break-all; }
-.lien-titre { font-size: 12.5px; font-weight: 600; color: var(--texte-2); margin: 10px 0 4px; }
 .bascule { display: grid; cursor: pointer; flex: none; }
 .bascule input { position: absolute; opacity: 0; pointer-events: none; }
 .bascule input:checked + .interrupteur { background: var(--petrole); }

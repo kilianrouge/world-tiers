@@ -1,12 +1,12 @@
 // Page enseignant. Au centre : les sessions des élèves des dernières 24 h, chacune avec l'aperçu de ses
 // courbes et de ses équations ; un clic l'ouvre en grand pour la projeter. Dans le menu latéral : l'accès
-// (clé enseignant), les liens élèves, le parcours (ouvrir un modèle à une étape, masquer, imposer, rendre
+// (clé enseignant), le nom obligatoire, le parcours (ouvrir un modèle à une étape, masquer, imposer, rendre
 // la main), le mode, les aides, Albert. Les réglages partent en direct vers toutes les sessions.
 
 import { AIDES } from "./aides.js";
 import { MISSIONS } from "./objectifs.js";
 import { lireRelais, demander } from "./albert.js";
-import { connecter, urlWs, serveurDe, nomAuto, SERVEUR_DEFAUT } from "./session.js";
+import { connecter, urlWs, serveurDe, nomAuto } from "./session.js";
 import { simulate, systemTex, enCouleur, estEtat } from "./model.js";
 import { modeleEtape } from "./etapes.js";
 import { poserIcones } from "./icones.js";
@@ -33,7 +33,7 @@ function toast(msg, duree = 2600) {
 // ---------- réglages ----------
 
 const aidesDefaut = () => Object.fromEntries(AIDES.map((a) => [a.id, a.defaut]));
-let R = { mode: "", albert: "", masquees: [], imposee: null, ...(lire(KEY) ?? {}) };
+let R = { mode: "", albert: "", masquees: [], imposee: null, nomExige: false, ...(lire(KEY) ?? {}) };
 R.aides = { ...aidesDefaut(), ...R.aides };
 
 let cle = lire(KEY_CLE);
@@ -44,12 +44,8 @@ let vu = null; // { id } : une session ; { etape, solution } : un modèle d'éta
 
 const connecte = () => etat === "ouvert" && !erreur;
 const relais = () => (R.albert ? lireRelais(`?albert=${encodeURIComponent(R.albert)}`) : null);
-const configDe = () => ({ mode: R.mode, aides: R.aides, albert: relais()?.replace(/\/$/, "") ?? "", masquees: R.masquees, imposee: R.imposee });
-const suffixe = SERVEUR !== SERVEUR_DEFAUT ? `serveur=${encodeURIComponent(SERVEUR)}` : "";
-const liens = () => ({
-  principal: `${base}${suffixe ? `?${suffixe}` : ""}`,
-  nom: `${base}?nom${suffixe ? `&${suffixe}` : ""}`,
-});
+const configDe = () => ({ mode: R.mode, aides: R.aides, albert: relais()?.replace(/\/$/, "") ?? "", masquees: R.masquees,
+  imposee: R.imposee, nomExige: !!R.nomExige });
 
 /** Un changement de réglage : gardé ici, et envoyé à toutes les sessions. */
 function changer(maj) {
@@ -93,18 +89,6 @@ function blocAcces() {
   });
 }
 
-function blocLiens() {
-  const l = liens();
-  $("#liens").innerHTML = `
-    <p class="lien-titre">Lien principal</p>
-    <div class="lien-ligne"><input readonly value="${esc(l.principal)}" aria-label="Lien principal"><button class="btn" type="button" data-copier="${esc(l.principal)}">Copier</button></div>
-    <p class="lien-titre">Lien bis : nom obligatoire</p>
-    <div class="lien-ligne"><input readonly value="${esc(l.nom)}" aria-label="Lien avec nom obligatoire"><button class="btn" type="button" data-copier="${esc(l.nom)}">Copier</button></div>`;
-  $$("[data-copier]", $("#liens")).forEach((x) => x.addEventListener("click", () =>
-    navigator.clipboard.writeText(x.dataset.copier).then(() => toast("Lien copié."), () => toast("Copie impossible : sélectionnez le lien."))));
-  $$("input[readonly]", $("#liens")).forEach((x) => x.addEventListener("focus", () => x.select()));
-}
-
 function blocParcours() {
   const imp = MISSIONS.find((M) => M.id === R.imposee), ok = connecte();
   $("#rendre").innerHTML = imp ? `<div class="tiroir-impose">
@@ -140,10 +124,11 @@ function afficher() {
   $$('input[name="mode"]', f).forEach((r) => { r.checked = r.value === (R.mode ?? ""); r.disabled = !ok; });
   $$('input[name="aide"]', f).forEach((c) => { c.checked = !!R.aides[c.value]; c.disabled = !ok; });
   $("#defaut").disabled = !ok;
+  f.elements.nomExige.checked = !!R.nomExige;
+  f.elements.nomExige.disabled = !ok;
   f.elements.albert.disabled = !ok;
   if (document.activeElement !== f.elements.albert) f.elements.albert.value = R.albert ?? "";
   blocAcces();
-  blocLiens();
   blocParcours();
   afficherSessions();
 }
@@ -152,6 +137,10 @@ $("#reglages").addEventListener("change", (e) => {
   const t = e.target;
   if (t.name === "mode") changer({ mode: t.value });
   else if (t.name === "aide") changer({ aides: { ...R.aides, [t.value]: t.checked } });
+  else if (t.name === "nomExige") {
+    changer({ nomExige: t.checked });
+    toast(t.checked ? "Les élèves sans nom doivent maintenant le taper." : "Le nom n'est plus obligatoire.");
+  }
   else if (t.name === "albert") changer({ albert: t.value.trim() });
 });
 $("#reglages").addEventListener("submit", (e) => e.preventDefault());
@@ -207,7 +196,7 @@ function connecterServeur() {
       else if (m.t === "config") {
         const c = m.config;
         Object.assign(R, { mode: c.mode, aides: c.aides ? { ...aidesDefaut(), ...c.aides } : R.aides,
-          albert: c.albert || R.albert, masquees: c.masquees ?? [], imposee: c.imposee ?? null });
+          albert: c.albert || R.albert, masquees: c.masquees ?? [], imposee: c.imposee ?? null, nomExige: !!c.nomExige });
         ecrire(KEY, R);
         afficher();
       } else if (m.t === "sessions") {
@@ -307,7 +296,8 @@ function afficherSessions() {
         </button>
         <button class="carte-retirer icone-btn" type="button" data-retirer="${esc(s.id)}" title="Retirer de la liste" aria-label="Retirer ${esc(s.nom)} de la liste">×</button>
       </div>`).join("")}</div>`
-    : `<div class="classe-vide"><p>Aucune session depuis 24 h. Donnez aux élèves le lien principal, ou le lien bis pour qu'ils tapent leur nom (menu de gauche).</p></div>`}`;
+    : `<div class="classe-vide"><p>Aucune session depuis 24 h. Les élèves apparaissent ici dès qu'ils ouvrent l'app :
+        <a href="${esc(base)}" target="_blank" rel="noopener">${esc(base)}</a></p></div>`}`;
   $$("[data-voir]", c).forEach((b) => b.addEventListener("click", () => ouvrirSession(b.dataset.voir)));
   $$("[data-retirer]", c).forEach((b) => b.addEventListener("click", () => {
     lien.envoyer({ t: "retirer", id: b.dataset.retirer });
