@@ -7,7 +7,7 @@ import { AIDES } from "./aides.js";
 import { MISSIONS } from "./objectifs.js";
 import { lireRelais, demander } from "./albert.js";
 import { connecter, urlWs, serveurDe, nomAuto } from "./session.js";
-import { simulate, systemTex, enCouleur, estEtat } from "./model.js";
+import { simulate, systemTex, enCouleur, estEtat, migrer, VERSION } from "./model.js";
 import { modeleEtape } from "./etapes.js";
 import { poserIcones } from "./icones.js";
 
@@ -181,13 +181,13 @@ const caches = new Map();
 function apercu(s) {
   const c = caches.get(s.id);
   if (c && c.maj === s.maj) return c.html;
-  const m = s.modele;
+  const m = s.modele?.v === VERSION ? s.modele : migrer(s.modele) ?? s.modele;
   let html;
   if (!m || !Array.isArray(m.nodes) || !m.nodes.length) html = `<span class="apercu-vide">Modèle vide</span>`;
   else {
     let res = null, err = null;
     try { res = simulate(m); } catch (e) { err = e.message; }
-    const etats = m.nodes.filter(estEtat);
+    const etats = m.nodes.filter((n) => estEtat(n, m) || n.lib === "C");
     let courbes = "";
     if (res) {
       const W = 300, H = 74, n = res.t.length;

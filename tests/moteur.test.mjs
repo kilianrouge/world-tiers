@@ -137,8 +137,8 @@ test("l'ordre de construction ne change rien", () => {
   check(proto(m), REF.s5, "ordre inversé");
 });
 
-test("équations : toujours une équation différentielle", () => {
-  assert.deepEqual(equations(scenario(0), "C"), ["\\frac{dC}{dt} = 0"]);
+test("équations : dX/dt avec une boucle, X = … sans boucle", () => {
+  assert.deepEqual(equations(scenario(0), "C"), ["C = C_0"], "la consommation seule, sans boucle : constante");
   assert.deepEqual(equations(scenario(1), "C"), ["\\frac{dC}{dt} = \\frac{C}{R}\\,\\frac{dR}{dt}"]);
   assert.deepEqual(equations(scenario(3), "C"), ["\\frac{dC}{dt} = g\\,C + \\frac{C}{R}\\,\\frac{dR}{dt}"]);
   const m = scenario(6);
@@ -285,7 +285,7 @@ test("variables intermédiaires : pas d'elle-même, pas en cercle", () => {
   assert.match(parseNode(m, X).err, /elle-même/);
   addLink(m, { from: "X", to: "Y" }); addLink(m, { from: "Y", to: "X" });
   setEquation(m, X, "Y + 1"); setEquation(m, Y, "2 X");
-  assert.throws(() => simulate(m), /prix et part se définissent l'une par l'autre/);
+  assert.throws(() => simulate(m), /prix et part se calculent l'une par l'autre/);
 });
 
 test("signes des flèches et boucles, lus dans les équations", () => {

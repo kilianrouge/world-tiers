@@ -151,7 +151,7 @@ export function createCanvas(svg, cb) {
         transform: `translate(${n.x},${n.y})` }, gNodes);
       if (isSel || hoverTarget === n.id) nodeShape(n, g, "ring", 6);
       nodeShape(n, g, "shape");
-      const petit = n.kind === "aux";
+      const petit = n.kind === "aux" || n.tex.replace(/[\\{}]|mathit/g, "").length > 2; // c_R, R_max : un peu plus petit
       symbol(g, n.tex, petit ? 7 : 9, petit ? 21 : 27);
       const below = n.kind === "var" ? SIZE.var.r : SIZE[n.kind].h / 2;
       const name = el("text", { x: 0, y: below + 20, "text-anchor": "middle", class: "nom" }, g);

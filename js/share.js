@@ -20,7 +20,7 @@ export function encodeModel(m) {
 
 export function decodeModel(s) {
   let m = JSON.parse(fromB64url(s));
-  if (m?.v === 5) m = migrer(m); // lien partagé avant la version 6 : termes des flèches → équations
+  if (m?.v === 5 || m?.v === 6) m = migrer(m); // lien partagé avec une version précédente
   if (!m || m.v !== VERSION || !Array.isArray(m.nodes) || !Array.isArray(m.links) || typeof m.params !== "object") {
     throw new Error("Lien invalide");
   }

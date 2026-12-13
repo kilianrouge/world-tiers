@@ -5,7 +5,7 @@
 // Puis les briques économiques : prix p = R_0/R, capital dK/dt = s C - d K (production min(K/v, k A R)),
 // coût d'extraction c_R = c_0 R_0/R (l'épargne porte sur s C/(1 + c_R)), substitution (-C/(A p^σ)).
 
-import { simulate, setEquation, utilise } from "./model.js";
+import { simulate, setEquation, utilise, estEtat } from "./model.js";
 
 const i = (t) => Math.round(t / 0.5); // indice d'un instant (pas de sortie : 0,5 an)
 
@@ -16,7 +16,8 @@ function lire(m, res) {
   const C = serie("C"), R = serie("R"), A = serie("A");
   const pic = (x) => { let ip = 0; if (x) for (let j = 0; j < x.length; j++) if (x[j] > x[ip]) ip = j; return ip; };
   const ip = pic(C);
-  // une brique intervient-elle dans l'équation d'une autre, directement ou par une variable intermédiaire ?
+  // une brique intervient-elle dans l'équation d'une autre, directement ou par une variable calculée (sans boucle) ?
+  const calculee = (x) => x.kind !== "stock" && !estEtat(x, m);
   const agitSur = (src, cible) => {
     const s = node(src)?.id, c = m.nodes.find((n) => n.lib === cible);
     if (!s || !c) return false;
@@ -25,19 +26,19 @@ function lire(m, res) {
       if (vus.has(n.id)) return false;
       vus.add(n.id);
       if (utilise(m, n, s)) return true;
-      return m.nodes.some((x) => x.kind === "aux" && utilise(m, n, x.id) && atteint(x));
+      return m.nodes.some((x) => calculee(x) && utilise(m, n, x.id) && atteint(x));
     };
     return atteint(c);
   };
   // une grandeur figure-t-elle dans sa propre équation (croissance, régénération) ?
   const boucle = (lib) => !!node(lib) && agitSur(lib, lib);
-  return { m, res, t: res.t, C, R, A, p: serie("p"), K: serie("K"), ip, tp: res.t[ip], Cmax: C ? C[ip] : 0, pic, agitSur, boucle, node };
+  return { m, res, calculee, t: res.t, C, R, A, p: serie("p"), K: serie("K"), ip, tp: res.t[ip], Cmax: C ? C[ip] : 0, pic, agitSur, boucle, node };
 }
 
 const fin = (x) => x[x.length - 1];
 const stable = (x, tol = 0.05) => Math.abs(fin(x) - x[i(150)]) <= tol * Math.abs(fin(x));
 
-/** Le même modèle où la variable intermédiaire lib reste à sa valeur de départ (un prix, un coût qui ne bougent pas). */
+/** Le même modèle où la variable calculée lib reste à sa valeur de départ (un prix, un coût qui ne bougent pas). */
 function fige(m, res, lib) {
   const c = JSON.parse(JSON.stringify(m));
   const n = c.nodes.find((x) => x.lib === lib);
@@ -86,7 +87,7 @@ export const MISSIONS = [
     id: "croissance",
     titre: "Faire croître la consommation",
     detail: "La consommation augmente chaque année d'un même pourcentage.",
-    indice: "Tracez une boucle sur la consommation (crayon, de C vers C) : C devient disponible dans sa propre équation.",
+    indice: "Tracez une boucle sur la consommation (crayon, de C vers C) : C devient disponible dans sa propre équation, qui s'écrit alors dC/dt = ….",
     forme: "expo",
     ensuite: "Mais d'où vient ce qu'on consomme ?",
     test: ({ C, boucle }) => {
@@ -151,20 +152,20 @@ export const MISSIONS = [
   {
     id: "pression",
     titre: "Nommer la pression sur la ressource",
-    detail: "Une variable intermédiaire rapporte la consommation à ce que le stock permet d'extraire ; l'équation de la consommation l'utilise.",
-    indice: "Le + propose « Ou créer une variable intermédiaire… ». Tracez vers elle des flèches depuis C et R, puis une flèche d'elle vers C.",
+    detail: "Une variable, calculée à chaque instant, rapporte la consommation à ce que le stock permet d'extraire ; l'équation de la consommation l'utilise.",
+    indice: "Le + propose « Ou créer une variable… ». Tracez vers elle des flèches depuis C et R (sans boucle : elle se calcule, P = …), puis une flèche d'elle vers C.",
     forme: "pression",
     ensuite: "Et si la rareté passait par un prix ?",
-    test: ({ m, C, R, node }) => {
+    test: ({ m, C, R, node, calculee }) => {
       const c = node("C"), r = node("R");
       if (!C || !R || !c || !r) return false;
-      // une variable intermédiaire que l'équation de C utilise, et qui dépend de C et de R
+      // une variable calculée que l'équation de C utilise, et qui dépend de C et de R
       const depend = (x, id, vus = new Set()) => {
         if (vus.has(x.id)) return false;
         vus.add(x.id);
-        return utilise(m, x, id) || m.nodes.some((y) => y.kind === "aux" && utilise(m, x, y.id) && depend(y, id, vus));
+        return utilise(m, x, id) || m.nodes.some((y) => calculee(y) && utilise(m, x, y.id) && depend(y, id, vus));
       };
-      return m.nodes.some((p) => p.kind === "aux" && utilise(m, c, p.id) && depend(p, r.id) && depend(p, c.id));
+      return m.nodes.some((p) => calculee(p) && utilise(m, c, p.id) && depend(p, r.id) && depend(p, c.id));
     },
   },
   {

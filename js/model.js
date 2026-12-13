@@ -1,9 +1,9 @@
 // La grammaire de World⅓.
 //
-// Trois briques :
-//   - stock et variable : elles évoluent selon une équation différentielle dX/dt = …, écrite au clavier ;
-//   - variable intermédiaire : définie par une formule Y = …, recalculée à chaque instant ; elle aide
-//     à lire le modèle (P = C/(k R), « la pression sur la ressource ») sans rien ajouter à la dynamique.
+// Deux briques :
+//   - stock : il évolue selon une équation différentielle dX/dt = …, écrite au clavier ;
+//   - variable : avec une boucle sur elle-même, elle évolue aussi (dC/dt = r C) ; sans boucle, elle se calcule
+//     à chaque instant par une formule (P = C/(k R), la pression ; p = R_0/R, le prix). La boucle fait la différence.
 // Une flèche A → B ne porte rien : elle rend A (et sa valeur initiale A_0, et dA/dt) disponible
 // dans l'équation de B. Une boucle A → A rend A disponible dans sa propre équation (r C : la croissance).
 // Les paramètres ne sont pas des briques : tout nom nouveau dans une équation en crée un, calibré
@@ -17,7 +17,7 @@ import { vocabulary, parse, toTex, toFn, refs, symboles, plainName, additifs } f
 
 export const T_END = 200;
 export const DT_OUT = 0.5;
-export const VERSION = 6;
+export const VERSION = 7;
 const AUTO = "p:"; // préfixe des paramètres nés d'une équation : p:g, p:R_max
 
 // ---------- Construction ----------
@@ -28,7 +28,10 @@ export function newModel() {
 
 export const getNode = (m, id) => m.nodes.find((n) => n.id === id);
 export const getLink = (m, id) => m.links.find((l) => l.id === id);
-export const estEtat = (n) => n.kind === "stock" || n.kind === "var";
+/** La brique porte-t-elle une boucle sur elle-même ? */
+export const aBoucle = (m, n) => m.links.some((L) => L.from === n.id && L.to === n.id);
+/** Une grandeur qui évolue (dX/dt) : un stock, ou une variable qui a sa boucle. Sinon, une formule X = …. */
+export const estEtat = (n, m) => n.kind === "stock" || (n.kind === "var" && aBoucle(m, n));
 
 function mkParam(m, id, tpl) {
   m.params[id] = {
@@ -59,7 +62,7 @@ export function addNode(m, key, x, y, custom = null) {
   } else if (getNode(m, key)) return null;
   const n = { id, lib: custom ? null : key, kind: L.kind, tex: L.tex, nom: L.nom,
     x: x ?? L.pos?.[0] ?? 0, y: y ?? L.pos?.[1] ?? 0, params: {}, expr: "" };
-  if (L.kind === "var") n.params.base = mkParam(m, `${id}.base`, L.base);
+  if (L.kind === "var" && L.base) n.params.base = mkParam(m, `${id}.base`, L.base); // le prix, le coût : pas de valeur initiale
   if (L.kind === "stock") n.params.init = mkParam(m, `${id}.init`, L.init);
   m.nodes.push(n);
   return n;
@@ -136,7 +139,7 @@ export function checkLink(m, spec) {
   if (!A) return "Commencez la flèche sur une brique.";
   const B = getNode(m, spec.to);
   if (!B) return "Terminez la flèche sur une brique.";
-  if (A.id === B.id && !estEtat(A)) return "Une variable intermédiaire ne peut pas dépendre d'elle-même.";
+  if (A.id === B.id && A.kind !== "stock" && A.kind !== "var") return "Cette brique ne peut pas dépendre d'elle-même.";
   if (m.links.some((L) => L.from === A.id && L.to === B.id)) return "Cette flèche existe déjà.";
   return null;
 }
@@ -168,7 +171,7 @@ export function nodeVocabulary(m, n) {
     return [{ id: x.id, tex: x.tex }, ...(p0 && m.params[p0] ? [{ id: x.id, pid: p0, tex: m.params[p0].tex }] : [])];
   });
   const autos = Object.keys(m.params).filter((k) => k.startsWith(AUTO));
-  const ders = uniq.filter((x) => estEtat(x) && x.id !== n.id).map((x) => x.id);
+  const ders = uniq.filter((x) => estEtat(x, m) && x.id !== n.id).map((x) => x.id);
   const voc = vocabulary([...syms, ...autos.map((pid) => ({ pid, tex: m.params[pid].tex }))], ders);
   const ecrits = new Set(autos.filter((pid) => ecritDans(n.expr, pid)));
   for (const v of voc) if (v.ref.pid?.startsWith(AUTO) && !ecrits.has(v.ref.pid)) v.discret = true;
@@ -200,9 +203,8 @@ function pasRelie(m, n) {
       const L = Object.values(LIB).find((x) => !x.libre && nomsDe(x.tex, (x.init ?? x.base)?.tex).includes(w));
       return L ? `« ${w} » (${L.nom.toLowerCase()}) n'est pas dans le schéma.` : `« ${w} » : nom inconnu.`;
     }
-    if (B.id === n.id) return estEtat(n)
-      ? `« ${w} » n'est pas disponible dans sa propre équation : tracez une boucle de ${n.nom.toLowerCase()} sur elle-même.`
-      : "Une variable intermédiaire ne peut pas s'utiliser elle-même.";
+    if (B.id === n.id) return `« ${w} » n'est pas disponible dans sa propre équation : tracez une boucle de ${n.nom.toLowerCase()} sur elle-même${
+      n.kind === "var" ? " (elle évoluera alors selon dX/dt)" : ""}.`;
     return `« ${w} » n'est pas relié à ${n.nom.toLowerCase()} : tracez une flèche de ${B.nom.toLowerCase()} vers ${n.nom.toLowerCase()}.`;
   };
 }
@@ -250,7 +252,7 @@ export function syncParams(m, nFirst = null) {
   const noeuds = {};
   for (const n of m.nodes) {
     const lib = n.lib && LIB[n.lib], ref = lib && (lib.ref ?? (lib.init ?? lib.base)?.value);
-    noeuds[n.id] = { nom: n.nom, kind: n.kind, x0: estEtat(n) ? valeurInitiale(m, n) : null, ref, rapport: lib?.rapport };
+    noeuds[n.id] = { nom: n.nom, kind: n.kind, x0: estEtat(n, m) ? valeurInitiale(m, n) : null, ref, rapport: lib?.rapport };
   }
   const nodes = [...m.nodes];
   if (nFirst) nodes.sort((a, b) => (b === nFirst) - (a === nFirst));
@@ -258,9 +260,9 @@ export function syncParams(m, nFirst = null) {
   const caler = (B, e, s, pid) => {
     // sous : des grandeurs fixées à une autre valeur que leur valeur de départ (calibrage d'un frein)
     const get = (p, sous = {}) => (r) => r.der ? 0 : r.pid === pid ? p : r.pid ? m.params[r.pid]?.value ?? 1
-      : r.id in sous ? sous[r.id] : estEtat(getNode(m, r.id)) ? valeurInitiale(m, getNode(m, r.id)) : 1;
+      : r.id in sous ? sous[r.id] : estEtat(getNode(m, r.id), m) ? valeurInitiale(m, getNode(m, r.id)) : 1;
     const c = calibrate({ e, pid, noeuds, val: (x, sous) => { const fn = toFn(x); return (p) => fn(get(p, sous)); },
-      B: { id: B.id, nom: B.nom, kind: B.kind, x0: noeuds[B.id].x0, ...(B.lib ? { taux: LIB[B.lib].taux, perte: LIB[B.lib].perte, apport: LIB[B.lib].apport, coef: LIB[B.lib].coef } : {}) } });
+      B: { id: B.id, nom: B.nom, kind: B.kind, inter: !estEtat(B, m), x0: noeuds[B.id].x0, ...(B.lib ? { taux: LIB[B.lib].taux, perte: LIB[B.lib].perte, apport: LIB[B.lib].apport, coef: LIB[B.lib].coef } : {}) } });
     poser(pid, s.tex, c);
   };
   for (const B of nodes) {
@@ -303,9 +305,10 @@ export function syncParams(m, nFirst = null) {
 export function compile(m) {
   const N = Object.fromEntries(m.nodes.map((n) => [n.id, n]));
   const pv = (id) => m.params[id]?.value ?? NaN;
-  const states = m.nodes.filter(estEtat), auxs = m.nodes.filter((n) => !estEtat(n));
+  const etat = (n) => estEtat(n, m);
+  const states = m.nodes.filter(etat), auxs = m.nodes.filter((n) => !etat(n));
   const idx = {}, y0 = [];
-  for (const n of states) { idx[n.id] = y0.length; y0.push(pv(n.kind === "stock" ? n.params.init : n.params.base)); }
+  for (const n of states) { idx[n.id] = y0.length; y0.push(valeurInitiale(m, n)); }
 
   const termes = {}, formule = {}, depDer = {}, depAux = {}, bad = [];
   for (const n of m.nodes) {
@@ -315,13 +318,13 @@ export function compile(m) {
     if (!e) continue;
     for (const r of refs(e)) {
       if (r.der) depDer[n.id].add(r.der);
-      if (r.id && N[r.id] && !estEtat(N[r.id])) depAux[n.id].add(r.id);
+      if (r.id && N[r.id] && !etat(N[r.id])) depAux[n.id].add(r.id);
     }
-    if (estEtat(n)) termes[n.id] = additifs(e).map(({ e: t, s }) => ({ f: toFn(t), s }));
+    if (etat(n)) termes[n.id] = additifs(e).map(({ e: t, s }) => ({ f: toFn(t), s }));
     else formule[n.id] = toFn(e);
   }
 
-  // Ordre de calcul : les intermédiaires d'après celles dont elles dépendent ;
+  // Ordre de calcul : les variables calculées d'après celles dont elles dépendent ;
   // les dérivées d'après celles qu'elles citent (C/R dR/dt demande dR/dt avant dC/dt).
   const trier = (ids, deps, err) => {
     const order = [], mark = {};
@@ -338,16 +341,17 @@ export function compile(m) {
   };
   const noms = (ids) => [...new Set(ids)].map((id) => N[id].nom.toLowerCase()).join(" et ");
   const ordreAux = trier(auxs.map((n) => n.id), depAux,
-    (c) => `Les variables intermédiaires ${noms(c)} se définissent l'une par l'autre : calculez-en une sans l'autre.`);
+    (c) => `Les variables ${noms(c)} se calculent l'une par l'autre : calculez-en une sans l'autre, ou tracez une boucle sur l'une d'elles pour qu'elle évolue (dX/dt).`);
   const ordre = trier(states.map((n) => n.id), depDer,
     () => "Dérivées qui dépendent les unes des autres en boucle : simplifiez une équation.");
 
-  // valeurs de toutes les briques ; les intermédiaires lisent les grandeurs ramenées à ≥ 0
+  // valeurs de toutes les briques ; les variables calculées lisent les grandeurs ramenées à ≥ 0 ;
+  // une variable sans boucle ni formule garde sa valeur initiale (C = C_0 au départ)
   function valeurs(y, brut = false) {
     const v = {};
     for (const n of states) v[n.id] = brut ? y[idx[n.id]] : Math.max(0, y[idx[n.id]]);
-    const get = (r) => (r.pid ? pv(r.pid) : r.der ? 0 : brut && estEtat(N[r.id]) ? Math.max(0, v[r.id]) : v[r.id]);
-    for (const id of ordreAux) v[id] = formule[id] ? formule[id](get) : 0;
+    const get = (r) => (r.pid ? pv(r.pid) : r.der ? 0 : brut && etat(N[r.id]) ? Math.max(0, v[r.id]) : v[r.id]);
+    for (const id of ordreAux) v[id] = formule[id] ? formule[id](get) : N[id].params.base ? pv(N[id].params.base) : 0;
     return v;
   }
 
@@ -440,16 +444,19 @@ export function equations(m, id, st = null) {
   const n = getNode(m, id);
   if (!n) return [];
   const { e, err } = parseNode(m, n);
-  const rhs = err ? "\\boxed{?}" : e ? toTex(e, st) : "0";
+  // une variable sans boucle ni formule garde sa valeur initiale : C = C_0
+  const base = !estEtat(n, m) && n.params.base && m.params[n.params.base];
+  const rhs = err ? "\\boxed{?}" : e ? toTex(e, st) : base ? base.tex : "0";
   const X = st ? st({ tex: n.tex, ref: { id } }) : n.tex;
-  return [estEtat(n) ? `\\frac{d${X}}{dt} = ${rhs}` : `${X} = ${rhs}`];
+  return [estEtat(n, m) ? `\\frac{d${X}}{dt} = ${rhs}` : `${X} = ${rhs}`];
 }
 
 /** Le système complet, pour l'export (st : couleurs pour l'affichage). */
 export function systemTex(m, st = null) {
   const lines = [];
-  for (const k of ["stock", "var", "aux"])
-    for (const n of m.nodes.filter((n) => n.kind === k)) lines.push(...equations(m, n.id, st));
+  // les stocks, puis les variables qui évoluent, puis celles qui se calculent
+  const rang = (n) => (n.kind === "stock" ? 0 : estEtat(n, m) ? 1 : 2);
+  for (const k of [0, 1, 2]) for (const n of m.nodes.filter((n) => rang(n) === k)) lines.push(...equations(m, n.id, st));
   const used = usedParams(m);
   const params = Object.entries(m.params).filter(([k]) => !k.startsWith(AUTO) || used.has(k)).map(([, p]) => `${p.tex} = ${texVal(p)}`);
   return { lines, params };
@@ -463,8 +470,9 @@ export function systemTex(m, st = null) {
  * devient une flèche vers la cible de celle-ci.
  */
 export function migrer(old) {
+  if (old?.v === 6 && Array.isArray(old.nodes)) return depuis6(old);
   if (old?.v !== 5 || !Array.isArray(old.nodes)) return null;
-  const m = { v: VERSION, nodes: old.nodes.map((n) => ({ ...n, expr: "" })), links: [], params: old.params ?? {}, seq: old.seq ?? 1 };
+  const m = { v: 6, nodes: old.nodes.map((n) => ({ ...n, expr: "" })), links: [], params: old.params ?? {}, seq: old.seq ?? 1 };
   const fleche = (a, b) => {
     if (a && b && getNode(m, a) && getNode(m, b) && !m.links.some((x) => x.from === a && x.to === b))
       m.links.push({ id: `L${m.seq++}`, from: a, to: b });
@@ -475,6 +483,21 @@ export function migrer(old) {
     const n = getNode(m, L.to), t = (L.expr ?? "").trim();
     if (!n || !t) continue;
     n.expr = !n.expr ? t : t.startsWith("-") ? `${n.expr} - ${t.slice(1).trim()}` : `${n.expr} + ${t}`;
+  }
+  return depuis6(m);
+}
+
+/**
+ * Version 6 : une variable évoluait toujours (dX/dt), et la variable intermédiaire était un type à part.
+ * La variable intermédiaire devient une variable (sans boucle : une formule) ; une variable qui avait une
+ * équation sans boucle reçoit sa boucle, pour garder dX/dt.
+ */
+function depuis6(old) {
+  const m = { ...old, v: VERSION, nodes: old.nodes.map((n) => ({ ...n, kind: n.kind === "aux" ? "var" : n.kind })),
+    links: [...(old.links ?? [])], seq: old.seq ?? 1 };
+  for (const n of old.nodes) {
+    if (n.kind !== "var" || !(n.expr ?? "").trim() || m.links.some((L) => L.from === n.id && L.to === n.id)) continue;
+    m.links.push({ id: `L${m.seq++}`, from: n.id, to: n.id });
   }
   syncParams(m);
   return m;

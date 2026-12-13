@@ -22,15 +22,15 @@ export function lireRelais(search) {
 export function question(m, pid, { paramsDe, estEtat, valeurInitiale }) {
   const P = m.params[pid];
   const B = m.nodes.find((n) => paramsDe(m, n).includes(pid));
-  const membre = (n) => (estEtat(n) ? `d${texte(n.tex)}/dt` : texte(n.tex));
+  const membre = (n) => (estEtat(n, m) ? `d${texte(n.tex)}/dt` : texte(n.tex));
   return {
     parametre: texte(P.tex),
     brique: B ? { nom: B.nom, symbole: texte(B.tex) } : null,
     equation: B ? `${membre(B)} = ${B.expr}` : "",
     briques: m.nodes.map((n) => ({
       nom: n.nom, symbole: texte(n.tex),
-      type: n.kind === "stock" ? "stock" : n.kind === "aux" ? "variable intermédiaire" : "variable",
-      initiale: estEtat(n) ? valeurInitiale(m, n) : null,
+      type: n.kind === "stock" ? "stock" : estEtat(n, m) ? "variable qui évolue (dX/dt)" : "variable calculée à chaque instant",
+      initiale: estEtat(n, m) ? valeurInitiale(m, n) : null,
       equation: n.expr ? `${membre(n)} = ${n.expr}` : "",
     })),
     // les autres paramètres de la même équation : leur valeur compte pour régler celui-ci (r pour b dans r C - b C²)

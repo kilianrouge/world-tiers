@@ -59,8 +59,7 @@ const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&l
 
 const TYPES = {
   stock: { nom: "Stock", aide: "S'accumule au fil du temps : une ressource, un capital." },
-  var: { nom: "Variable", aide: "Évolue selon son équation : une consommation, une efficacité." },
-  aux: { nom: "Variable intermédiaire", aide: "Une formule qui aide à lire le modèle : une pression, une part, un prix." },
+  var: { nom: "Variable", aide: "Se calcule à chaque instant (un prix, une pression) ; avec une boucle sur elle-même, elle évolue (une consommation)." },
 };
 
 
@@ -89,7 +88,10 @@ function load() {
   try {
     const m = JSON.parse(localStorage.getItem(KEY));
     if (m?.v === VERSION && Array.isArray(m.nodes)) { syncParams(m); return m; }
-    // un modèle de la version précédente (un terme par flèche) : ses termes deviennent des équations
+    // un modèle d'une version précédente : la variable intermédiaire devient une variable (sans boucle)
+    const v6 = migrer(JSON.parse(localStorage.getItem("world-tiers:modele:v6")));
+    if (v6) return v6;
+    // version 5 (un terme par flèche) : ses termes deviennent des équations
     const ancien = migrer(JSON.parse(localStorage.getItem("world-tiers:modele:v5")));
     if (ancien) { setTimeout(() => toast("Votre modèle a été repris : les termes des flèches forment maintenant l'équation de chaque brique.", 5000), 300); return ancien; }
   } catch { /* stockage indisponible */ }
@@ -185,6 +187,7 @@ function revenir() {
   P.n = a.n;
   let m = null;
   try { m = a.m ? JSON.parse(a.m) : null; } catch { /* rien */ }
+  if (m && m.v !== VERSION) m = migrer(m);
   if (m?.v === VERSION) { syncParams(m); remplacerModele(m); }
 }
 const parcoursVisible = () => !!S.parcours && (S.mode === "guide" || imposee() !== null);
@@ -477,7 +480,7 @@ function recevoirProjection(e) {
   setMode(modeImpose);
   if (e.data.recentrer) premiereProjection = true;
   let m = e.data.modele;
-  if (m?.v === 5) m = migrer(m);
+  if (m?.v === 5 || m?.v === 6) m = migrer(m);
   if (!m || m.v !== VERSION || !Array.isArray(m.nodes)) { S.m = initialModel(); S.m.nodes = []; }
   else { S.m = m; syncParams(S.m); }
   S.hist = []; S.fut = []; S.ghost = null;
@@ -560,13 +563,13 @@ function placeNode(k, custom, at) {
 const dialogHead = (titre) => `<header class="dialogue-tete"><h2>${titre}</h2>
   <button type="button" class="icone-btn" data-close aria-label="Fermer">${icone("croix")}</button></header>`;
 
-// inter : seulement une variable intermédiaire (proposée aussi en mode guidé)
+// inter : seulement une variable libre (proposée aussi en mode guidé)
 function openAddDialog(at = null, inter = false) {
   if (S.mode === "guide" && !inter) return openLibraryDialog(at);
   const sug = inter ? [] : suggestions();
-  const types = inter ? { aux: TYPES.aux } : TYPES;
+  const types = inter ? { var: TYPES.var } : TYPES;
   const f = openSheet(`<form class="dialogue" id="form-ajout" autocomplete="off" novalidate>
-    ${dialogHead(inter ? "Nouvelle variable intermédiaire" : "Nouvelle brique")}
+    ${dialogHead(inter ? "Nouvelle variable" : "Nouvelle brique")}
     ${sug.length ? `<div class="suggestions"><span class="etiquette">Bibliothèque</span>${sug.map((k) =>
       `<button type="button" class="puce" data-sug="${k}">${tex(LIB[k].tex)}<span>${LIB[k].nom}</span></button>`).join("")}</div>` : ""}
     <div class="champs">
@@ -576,10 +579,10 @@ function openAddDialog(at = null, inter = false) {
     </div>
     <fieldset class="types"${inter ? " hidden" : ""}><legend class="etiquette">Type</legend>
       ${Object.entries(types).map(([k, T]) => `<label class="type-carte">
-        <input type="radio" name="kind" value="${k}" ${k === (inter ? "aux" : "stock") ? "checked" : ""}>
+        <input type="radio" name="kind" value="${k}" ${k === (inter ? "var" : "stock") ? "checked" : ""}>
         <span class="type-ico ${k}">${icone(k)}</span><span class="type-nom">${T.nom}</span><span class="type-aide">${T.aide}</span></label>`).join("")}
     </fieldset>
-    <p class="note" id="note-ajout">${inter ? TYPES.aux.aide : ""}</p>
+    <p class="note" id="note-ajout">${inter ? TYPES.var.aide : ""}</p>
     <footer class="dialogue-pied">
       <button type="button" class="btn" data-close>Annuler</button>
       <button type="submit" class="btn principal">Ajouter</button>
@@ -596,7 +599,7 @@ function openAddDialog(at = null, inter = false) {
     $(".apercu", form).innerHTML = sym.value.trim() ? tex(normTex(sym.value)) : "";
     $$("[data-sug]", form).forEach((b) => b.setAttribute("aria-pressed", b.dataset.sug === k));
     const note = $("#note-ajout");
-    note.textContent = k ? `De la bibliothèque : ${LIB[k].desc.toLowerCase().replace(/\.$/, "")}.` : inter ? TYPES.aux.aide : "";
+    note.textContent = k ? `De la bibliothèque : ${LIB[k].desc.toLowerCase().replace(/\.$/, "")}.` : inter ? TYPES.var.aide : "";
     note.classList.remove("erreur");
   };
   $$("[data-sug]", form).forEach((b) => b.addEventListener("click", () => {
@@ -640,7 +643,7 @@ function openLibraryDialog(at) {
         <span class="lib-texte"><b>${LIB[k].nom}</b><span>${LIB[k].desc}</span></span>
         <span class="lib-type">${TYPES[LIB[k].kind].nom}</span></label>`).join("")}</div>`
       : `<p class="note">Toute la bibliothèque est déjà sur le schéma.${modeImpose ? "" : " En mode libre, vous pouvez créer vos propres briques."}</p>`}
-    <button type="button" class="btn lien" data-inter>Ou créer une variable intermédiaire…</button>
+    <button type="button" class="btn lien" data-inter>Ou créer une variable…</button>
     <footer class="dialogue-pied">
       <button type="button" class="btn" data-close>Annuler</button>
       ${sug.length ? `<button type="submit" class="btn principal">Ajouter</button>` : ""}
@@ -710,8 +713,8 @@ function panelHtml() {
 
 // ---------- éditeur de l'équation d'une brique ----------
 
-// Le membre de gauche : dC/dt = pour ce qui évolue, P = pour une variable intermédiaire.
-const gauche = (n) => tex(estEtat(n) ? `\\dfrac{d${couleur({ tex: n.tex, ref: { id: n.id } })}}{dt} =` : `${couleur({ tex: n.tex, ref: { id: n.id } })} =`);
+// Le membre de gauche : dC/dt = pour ce qui évolue (stock, variable avec sa boucle), P = pour une variable calculée.
+const gauche = (n) => tex(estEtat(n, S.m) ? `\\dfrac{d${couleur({ tex: n.tex, ref: { id: n.id } })}}{dt} =` : `${couleur({ tex: n.tex, ref: { id: n.id } })} =`);
 const calque = (n, texte) => surligner(texte, nodeVocabulary(S.m, n), { reserves: reserves(S.m) })
   .map((x) => (x.classe && (AIDE.couleurs || !/grandeur|param/.test(x.classe)) ? `<span class="${x.classe}">${esc(x.texte)}</span>` : esc(x.texte))).join("");
 
@@ -729,7 +732,7 @@ function editorHtml(n) {
     <div class="saisie-boite${r ? " rendue" : ""}">
       <button type="button" class="eq-rendu" aria-label="Modifier l'équation" title="Cliquer pour modifier">${r}</button>
       <input id="saisie" class="saisie${err ? " invalide" : ""}" value="${esc(n.expr ?? "")}" spellcheck="false" autocomplete="off"
-        aria-label="${estEtat(n) ? `Équation de ${esc(n.nom)}` : `Formule de ${esc(n.nom)}`}" aria-invalid="${!!err}">
+        aria-label="${estEtat(n, S.m) ? `Équation de ${esc(n.nom)}` : `Formule de ${esc(n.nom)}`}" aria-invalid="${!!err}">
       <div class="saisie-calque" aria-hidden="true">${calque(n, n.expr ?? "")}</div>
       <ul class="completion" id="completion" role="listbox" hidden></ul>
     </div></div>
@@ -744,7 +747,8 @@ function editorHtml(n) {
 // l'équation de la brique sélectionnée, prête à être modifiée
 const ouvrirSaisie = () => { const r = $(".saisie-boite.rendue .eq-rendu"); if (r) r.click(); else $("#saisie")?.focus(); };
 // pour en avoir d'autres, une flèche
-const entreesNote = (n) => ` <span class="sous">· ${n.kind === "aux" ? "une flèche" : "une flèche ou une boucle"} vers ${esc(n.nom.toLowerCase())} en ajoute</span>`;
+const entreesNote = (n) => ` <span class="sous">· une flèche ou une boucle vers ${esc(n.nom.toLowerCase())} en ajoute${
+  n.kind === "var" && !estEtat(n, S.m) ? " (avec une boucle, elle évolue : dX/dt)" : ""}</span>`;
 
 let annonceTimer = null, avantFrappe = null;
 function bindEditor(panel) {
@@ -903,7 +907,9 @@ function renderParams() {
   $("#btn-parametres").setAttribute("aria-pressed", S.params);
   if (!S.params) return;
   const used = usedParams(S.m);
-  const inits = S.m.nodes.map((n) => n.params.init ?? n.params.base).filter((k) => S.m.params[k]);
+  // la valeur initiale d'une variable qui se calcule (P = …) ne sert à rien : on ne la montre pas
+  const inits = S.m.nodes.filter((n) => estEtat(n, S.m) || !n.expr?.trim())
+    .map((n) => n.params.init ?? n.params.base).filter((k) => S.m.params[k]);
   const ids = [...inits, ...Object.keys(S.m.params).filter((k) => used.has(k))];
   box.innerHTML = `<header class="parametres-tete"><h3>Paramètres</h3>
     <button class="icone-btn" data-act="fermer-params" aria-label="Masquer les paramètres">${icone("croix")}</button></header>

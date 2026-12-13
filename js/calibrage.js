@@ -2,7 +2,7 @@
 // d'après la PLACE qu'il occupe dans le terme, jamais d'après sa lettre
 // (k, b ou R_max se lisent pareil s'ils sont au même endroit).
 //
-// Rôles reconnus, dans l'équation d'une grandeur X (ou la formule d'une variable intermédiaire) :
+// Rôles reconnus, dans l'équation d'une grandeur X (ou la formule d'une variable calculée) :
 //   taux      p × (… X …)            taux de croissance, de régénération, de dépréciation ; p × A : effet de A
 //   plafond   X/p, (p − X)           capacité, niveau de saturation de X
 //   part      X/(p Y)                plafond de X exprimé en part de Y (part du stock utilisable)
@@ -79,7 +79,7 @@ function facteurs(e, den = false, out = []) {
 }
 
 /** Le rôle de pid dans le terme e, ou null. */
-// formule : e est la formule d'une variable intermédiaire (P = C/(k R) y est un rapport fermé).
+// formule : e est la formule d'une variable calculée (P = C/(k R) y est un rapport fermé).
 export function role(e, pid, formule = false) {
   // 1. facteur direct d'un terme additif
   for (const { e: T, s: s0 } of termes(e)) {
@@ -97,13 +97,13 @@ export function role(e, pid, formule = false) {
     const seul = autres.length === 1 && direct.length === 1;
     const puissance = autres.filter((f) => nu(f.e).t === "pow").flatMap((f) => etats(f.e));
     if (!ici.den && X.length) return { r: "taux", s, X, direct, seul, puissance };
-    // X/p : un délai dans une équation (M/T), un seuil dans la formule d'une intermédiaire (M/M_s dans la pression)
+    // X/p : un délai dans une équation (M/T), un seuil dans la formule d'une variable calculée (M/M_s dans la pression)
     if (ici.den && X.length && F.filter((f) => f.den).length === 1 && !formule) return { r: "duree" };
   }
   // 2. plus profond : fraction, différence, puissance
   return profond(e, pid, formule);
 }
-// ferme : l'expression est la formule d'une intermédiaire, ou un opérande d'une différence (1 - C/K), éventuellement
+// ferme : l'expression est la formule d'une variable calculée, ou un opérande d'une différence (1 - C/K), éventuellement
 // multiplié : un vrai plafond. Ailleurs (exp(-R/s), -C/(e A) dans dR/dt), le même rapport n'est qu'une échelle.
 function profond(e, pid, ferme = true) {
   e = nu(e);
@@ -162,7 +162,7 @@ const labelTaux = (B, cible) => `${B.kind === "stock" ? "Taux de régénération
 export function calibrate(ctx) {
   const { e, pid, B, val, noeuds } = ctx;
   const cible = minuscule(B.nom);
-  const inter = B.kind === "aux";
+  const inter = B.inter ?? B.kind === "aux"; // une variable calculée (X = …), pas une équation dX/dt
   const R = e ? role(e, pid, inter) : null;
   const ref = (id) => Math.abs(noeuds[id]?.ref ?? noeuds[id]?.x0) || 1;
   const nomDe = (id) => minuscule(noeuds[id]?.nom ?? id);
@@ -180,7 +180,7 @@ export function calibrate(ctx) {
   if (frein) return plage({ pct: false, sur: false, ...frein, label: `Frein à la croissance (${cible})`,
     role: `frein||${B.id}` });
 
-  // le capital : s C dans dK/dt (épargne) ; une variable intermédiaire : son coefficient (c_0 R_0/R)
+  // le capital : s C dans dK/dt (épargne) ; une variable calculée : son coefficient (c_0 R_0/R)
   if (B.apport && R?.r === "taux" && !inter && !propre && R.s > 0 && source && noeuds[source]?.kind === "var")
     return fin({ ...B.apport });
   if (B.coef && inter && R?.r === "taux" && R.s > 0) return fin({ ...B.coef });
@@ -232,8 +232,8 @@ export function calibrate(ctx) {
         : R.X === B.id ? `Capacité du milieu (${nomDe(R.X)})` : `Seuil de ${nomDe(R.X)} (${cible})` });
   }
   if (R?.r === "part") {
-    // une variable intermédiaire (le prix p dans k A R p^σ) vaut 1 au départ : elle ne change pas la part
-    const value = deuxChiffres((MARGE_PART * ref(R.X ?? B.id)) / R.Y.filter((y) => noeuds[y]?.kind !== "aux").reduce((a, y) => a * ref(y), 1));
+    // une variable calculée (le prix p dans k A R p^σ) vaut 1 au départ : elle ne change pas la part
+    const value = deuxChiffres((MARGE_PART * ref(R.X ?? B.id)) / R.Y.filter((y) => noeuds[y]?.kind === "stock" || noeuds[y]?.x0 != null).reduce((a, y) => a * ref(y), 1));
     const stock = R.Y.find((y) => noeuds[y]?.kind === "stock");
     const label = stock ? `Part du stock extractible chaque année (${nomDe(stock)})`
       : `Plafond de ${nomDe(R.X ?? B.id)} (en part de ${R.Y.map(nomDe).join(" × ")})`;
@@ -259,7 +259,7 @@ export function calibrate(ctx) {
     return fin({ value, min: 0, max, step: rond(max / 400), label: `Seuil de ${nomDe(R.X)} (${cible})` });
   }
 
-  // ampleur : |terme(p)| ≈ 5 % par an de la valeur initiale de la grandeur ; ≈ 1 pour une intermédiaire.
+  // ampleur : |terme(p)| ≈ 5 % par an de la valeur initiale de la grandeur ; ≈ 1 pour une variable calculée.
   // Seul le terme qui contient p compte : dans a + r C, a se règle sans r.
   const cibleAmpleur = inter ? 1 : 0.05 * (Math.abs(B.x0) || 1);
   const terme = e ? termes(e).find((t) => contient(t.e, pid))?.e ?? e : null;

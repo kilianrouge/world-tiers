@@ -39,7 +39,7 @@ const GESTES = [
   },
   // 7. pression : P = C/(k A R), utilisée par C
   (m) => {
-    const P = addNode(m, null, 0, 190, { nom: "Pression", tex: "P", kind: "aux" });
+    const P = addNode(m, null, 0, 190, { nom: "Pression", tex: "P", kind: "var" });
     for (const s of ["C", "A", "R"]) fleche(m, s, P.id);
     setEquation(m, P, "C/(k A R)");
     fleche(m, P.id, "C");

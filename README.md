@@ -9,9 +9,10 @@ Trois outils, dans la barre au-dessus du schéma :
 - **crayon** (L) : tirer une flèche d'une brique A à une brique B : A devient disponible dans l'équation de B ;
   revenir sur la brique de départ trace une boucle : A devient disponible dans sa propre équation ;
 - **+** (A) : ajouter une brique. En mode **guidé**, on choisit dans la bibliothèque (la brique suivante est proposée) ;
-  en mode **libre**, on peut aussi créer sa brique (nom, symbole, type : stock, variable ou variable intermédiaire).
-  Dans les deux modes, on peut créer une **variable intermédiaire** (P = C/(k R), « la pression sur la ressource ») :
-  une formule recalculée à chaque instant, qui aide à lire le modèle sans rien ajouter à sa dynamique.
+  en mode **libre**, on peut aussi créer sa brique (nom, symbole, type : stock ou variable).
+  Dans les deux modes, on peut créer une **variable**. Deux types seulement : le **stock** s'accumule (dR/dt = …) ;
+  la **variable** se calcule à chaque instant (P = C/(k R), la pression ; p = R_0/R, le prix), sauf si elle porte
+  une boucle sur elle-même : elle évolue alors aussi (dC/dt = r C). La boucle fait la différence.
 
 En bas à gauche, l'icône des curseurs (P) affiche ou masque tous les paramètres.
 
@@ -77,7 +78,7 @@ npm test
 | Fichier | Rôle |
 |---|---|
 | `js/solver.js` | intégrateur Dormand-Prince 5(4) à pas adaptatif |
-| `js/model.js` | grammaire (stocks, variables, intermédiaires, flèches, équations, paramètres automatiques), simulation, signes, équations LaTeX |
+| `js/model.js` | grammaire (stocks, variables, flèches, équations, paramètres automatiques), simulation, signes, équations LaTeX |
 | `js/library.js` | bibliothèque : briques et leur taux propre |
 | `js/calibrage.js` | valeur, plage et légende d'un paramètre nouveau |
 | `js/albert.js`, `outils/relais-albert.js` | repli sur Albert : client et relais |

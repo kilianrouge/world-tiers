@@ -8,7 +8,7 @@
 // ref : son niveau de référence, quand la valeur initiale ne convient pas (pour calibrer un seuil X/X_s) ;
 // apport : le paramètre de p × S dans son équation (le taux d'épargne s C du capital) ;
 // rapport : le paramètre de X/p ailleurs (le coefficient de capital K/v) ;
-// coef : le coefficient d'une variable intermédiaire (c_0 dans c_R = c_0 R_0/R) ;
+// coef : le coefficient d'une variable calculée (c_0 dans c_R = c_0 R_0/R) ;
 // libre : son symbole n'est réservé que si la brique est dans le schéma (K, p restent des noms de paramètre avant).
 // Aucune équation n'est écrite d'avance : l'élève l'écrit (« r C », « -C »…).
 //
@@ -42,7 +42,7 @@ export const LIB = {
     taux: { value: 0.01, max: 0.05, label: "Progrès technique (par an)" },
   },
   p: {
-    kind: "aux", tex: "p", nom: "Prix", libre: true,
+    kind: "var", tex: "p", nom: "Prix", libre: true,
     desc: "Le prix de la ressource : il monte quand elle se raréfie.",
     pos: [-210, 260],
     ref: 10, // un prix qui décuple : l'ordre de grandeur de ses effets
@@ -58,7 +58,7 @@ export const LIB = {
     rapport: { value: 3, min: 0.5, max: 10, step: 0.1, label: "Coefficient de capital (années de production)" },
   },
   c_R: {
-    kind: "aux", tex: "c_R", nom: "Coût d'extraction", libre: true,
+    kind: "var", tex: "c_R", nom: "Coût d'extraction", libre: true,
     desc: "La part de la production qui sert à extraire : elle croît quand le stock baisse.",
     pos: [120, 330],
     ref: 1,

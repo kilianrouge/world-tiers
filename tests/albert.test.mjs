@@ -32,7 +32,7 @@ test("question : le paramètre, son équation, le modèle", () => {
   const q = question(m, "p:b", { paramsDe, estEtat, valeurInitiale });
   assert.equal(q.parametre, "b");
   assert.equal(q.equation, "dC/dt = r C - b C^2");
-  assert.deepEqual(q.briques, [{ nom: "Consommation", symbole: "C", type: "variable", initiale: 1, equation: "dC/dt = r C - b C^2" }]);
+  assert.deepEqual(q.briques, [{ nom: "Consommation", symbole: "C", type: "variable qui évolue (dX/dt)", initiale: 1, equation: "dC/dt = r C - b C^2" }]);
   assert.deepEqual(q.parametres, [{ symbole: "r", valeur: 0.03, legende: "Taux de croissance (consommation)" }], "la valeur de r aide à régler b");
   assert.equal(m.params["p:b"].sur, false, "b C² : le calibrage local n'est pas sûr, Albert sera consulté");
 });
