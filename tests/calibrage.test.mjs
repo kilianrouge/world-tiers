@@ -33,8 +33,11 @@ test("chaque place a son rôle", () => {
   assert.deepEqual(lire("r C (1 - C/(k R))", "k"), ["Part du stock extractible chaque année (ressource)", 0.05]);
   assert.deepEqual(lire("r C R/(R + h)", "h"), ["Seuil de demi-saturation (ressource)", 1000]);
   assert.deepEqual(lire("r C (R/1000)^e", "e"), ["Élasticité (ressource → consommation)", 1]);
-  assert.deepEqual(lire("r C", "d", "-d R"), ["Taux de dépréciation (ressource)", 0.03]);
+  assert.deepEqual(lire("r C", "d", "-d R"), ["Taux de dépréciation (ressource)", 0.027], "un tiers du taux de régénération");
+  assert.deepEqual(lire("r C - b C^2", "b"), ["Frein à la croissance (consommation)", 0.001], "C se stabilise à 30 fois son départ");
+  assert.deepEqual(lire("r C", "K", "g R - g R^2/K - C"), ["Frein à la croissance (ressource)", 1000], "R se stabilise à son niveau intact");
   assert.equal(lire("r C + u", "u")[0], "Apport constant (consommation)");
+  assert.deepEqual(lire("r C (1 - c/R)", "c"), ["Seuil de ressource (consommation)", 500]);
 });
 
 test("déplacer un paramètre dans l'équation le recalibre ; chaque place garde le réglage de l'élève", () => {
@@ -75,4 +78,15 @@ test("variable intermédiaire : coefficients et constantes", () => {
 test("C/kR se lit comme à la main : C/(k R) ; un espace sépare", () => {
   assert.deepEqual(lire("r C (1-C/kR)", "k"), ["Part du stock extractible chaque année (ressource)", 0.05]);
   assert.deepEqual(lire("r C (1 - C/k R)", "k")[0], "Niveau de saturation (consommation)", "un espace sépare : (C/k) R");
+});
+
+test("pollution : apport, absorption, seuil et effet sur la consommation", async () => {
+  const { modeleEtape } = await import("../js/etapes.js");
+  const m = modeleEtape(8, true);
+  const P = (pid) => [m.params[pid].label, m.params[pid].value];
+  assert.deepEqual(P("p:e"), ["Apport par unité de consommation (pollution)", 1]);
+  assert.deepEqual(P("p:d"), ["Taux d'absorption (pollution)", 0.05]);
+  assert.deepEqual(P("p:M_s"), ["Seuil de pollution (consommation)", 200], "M_s se lit au niveau de référence de la pollution");
+  eq(m, "C", "r C (1 - P) - b M C");
+  assert.deepEqual(P("p:b"), ["Effet de pollution sur consommation", 0.00015], "b M annule r quand M atteint 200");
 });

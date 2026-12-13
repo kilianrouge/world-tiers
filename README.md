@@ -22,8 +22,8 @@ le travail des élèves. Chaque élève qui ouvre l'app sur le site a une **sess
 par session (en ligne ou non, étape, aperçu des courbes et des équations) ; un clic ouvre le modèle en grand, mis à jour
 en direct, pour le projeter (bouton plein écran). Une croix retire une session de la liste (« les remettre » les rend).
 
-Un seul lien, celui du site. L'élève reçoit un nom par défaut (« Héron 27 »), qu'il peut changer en cliquant sur le badge
-en haut ; depuis ce badge, il peut aussi refuser le partage de son modèle.
+Un seul lien, celui du site. Sans nom choisi, l'enseignant voit l'élève sous un nom tiré au hasard (« Héron 27 ») ;
+l'élève, lui, voit « Partagé » sur le badge en haut, où il peut taper son nom ou refuser le partage de son modèle.
 
 Le menu latéral (bouton en haut à gauche, s'ouvre et se ferme) :
 
@@ -156,15 +156,19 @@ la même question n'est posée qu'une fois. Sans relais, ou si Albert ne répond
 En mode guidé, une carte propose une suite d'étapes, validées automatiquement sur les courbes simulées
 (`js/objectifs.js`). Chaque étape décrit un comportement à obtenir, jamais l'équation à écrire ;
 selon les aides, l'élève voit aussi la silhouette de la courbe visée et un indice (le geste à essayer).
-Modèle visé (Hubbert de base) : dC/dt = r C (1 − C/(k A R)), dR/dt = −C/A + régénération, dA/dt = a A.
+Modèle visé (Hubbert de base) : dC/dt = r C (1 − C/(k A R)), dR/dt = −C/A + régénération, dA/dt = a A ;
+prolongé par la pollution : dM/dt = e C − d M, qui freine la consommation.
 
 1. Faire croître la consommation (boucle sur C, dC/dt = `r C`)
 2. Puiser dans une ressource (C → R, dR/dt = `-C`)
 3. Faire culminer la consommation : pic puis déclin sous la moitié du maximum (R → C, dC/dt = `r C (1 - C/(k R))`)
 4. Rendre la ressource renouvelable (boucle sur R ; vérifiée sans consommation et ressource entamée, quels que soient les réglages : `g R - C` s'emballe, l'élève introduit `R_max`)
 5. Stabiliser la consommation (C₀ = 1, R₀ = R_max)
-6. Ajouter le progrès technique (efficacité A et sa boucle : capacité `k A R`, ressource utilisée `C/A`)
+6. Ajouter le progrès technique, ressource non renouvelable (efficacité A et sa boucle : capacité `k A R`, ressource
+   utilisée `C/A` ; le pic recule. Le progrès vaut 1 %/an : à 3 %, comme la consommation, il n'y a plus de pic)
 7. Nommer la pression sur la ressource (variable intermédiaire P = `C/(k A R)`, utilisée par C : `r C (1 - P)`)
+8. Accumuler la pollution (C → M, boucle sur M, dM/dt = `e C - d M`) : la pollution culmine après la consommation
+9. Faire peser la pollution (M → C, `r C (1 - P - M/M_s)`) : la consommation plafonne bien plus bas
 
 L'enseignant choisit l'étape de départ sur la page enseignant (ou `?etape=5` dans le lien).
 

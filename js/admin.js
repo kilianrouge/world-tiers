@@ -175,7 +175,7 @@ function connecterServeur() {
 // ---------- aperçus : courbes et équations ----------
 
 // une couleur par brique de la bibliothèque, les briques libres en gris (pointillés pour les distinguer)
-const TEINTES = { C: "var(--petrole)", R: "var(--brique)", A: "var(--ocre)" };
+const TEINTES = { C: "var(--petrole)", R: "var(--brique)", A: "var(--ocre)", M: "var(--texte-2)" };
 const caches = new Map();
 
 function apercu(s) {

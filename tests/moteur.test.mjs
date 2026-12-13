@@ -159,7 +159,7 @@ test("modèle simple : -η C²/R tapé, lu comme un effet de la ressource", () =
   eq(m, "C", "g C - eta C^2/R");
   assert.deepEqual(equations(m, "C"), ["\\frac{dC}{dt} = g\\,C - \\eta\\,\\frac{{C}^{2}}{R}"]);
   assert.equal(m.params["p:g"].label, "Taux de croissance (consommation)");
-  assert.equal(m.params["p:eta"].label, "Effet de ressource sur consommation", "lu à sa place, pas à sa lettre");
+  assert.equal(m.params["p:eta"].label, "Frein à la croissance (consommation)", "lu à sa place, pas à sa lettre");
   assert.equal(m.params["p:eta"].sur, false, "forme composée : calibrage incertain, Albert peut être consulté");
   m.params["p:eta"].value = 1; // la valeur du prototype
   const C = simulate(proto(m)).series.C;

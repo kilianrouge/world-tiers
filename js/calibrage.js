@@ -10,6 +10,9 @@
 //   exposant  X^p                    élasticité
 //   duree     X/p, seul facteur      délai, temps caractéristique
 //   apport    p seul                 apport ou prélèvement constant
+//   seuil     (1 − p/X)              niveau de X en dessous duquel le terme s'inverse
+//   frein     − p X², − X²/p …       un terme négatif plus que proportionnel à X, dans l'équation de X : p règle
+//                                    le niveau où X se stabilise (là où le mettrait la forme canonique)
 // Sinon : la valeur qui donne au terme, au départ, une ampleur de 5 % par an de sa cible.
 //
 // Chaque calibrage dit s'il est sûr (sur : true) : une forme reconnue, dont la légende et la valeur ont un sens.
@@ -94,7 +97,8 @@ export function role(e, pid, formule = false) {
     const seul = autres.length === 1 && direct.length === 1;
     const puissance = autres.filter((f) => nu(f.e).t === "pow").flatMap((f) => etats(f.e));
     if (!ici.den && X.length) return { r: "taux", s, X, direct, seul, puissance };
-    if (ici.den && X.length && F.filter((f) => f.den).length === 1) return { r: "duree" };
+    // X/p : un délai dans une équation (M/T), un seuil dans la formule d'une intermédiaire (M/M_s dans la pression)
+    if (ici.den && X.length && F.filter((f) => f.den).length === 1 && !formule) return { r: "duree" };
   }
   // 2. plus profond : fraction, différence, puissance
   return profond(e, pid, formule);
@@ -120,7 +124,8 @@ function profond(e, pid, ferme = true) {
   }
   // p/X : p se compare à X (exp(-c/R))
   const num = nu(e.a)?.t === "neg" ? e.a.a ?? nu(e.a).a : e.a;
-  if (e.t === "div" && estP(num, pid) && etats(e.b).length === 1 && !contient(e.b, pid)) return { r: "echelle", X: etats(e.b)[0], Y: [] };
+  if (e.t === "div" && estP(num, pid) && etats(e.b).length === 1 && !contient(e.b, pid))
+    return ferme ? { r: "seuil", X: etats(e.b)[0] } : { r: "echelle", X: etats(e.b)[0], Y: [] };
   if (e.t === "sub" || e.t === "add") {
     const [a, b] = [nu(e.a), nu(e.b)];
     if (estP(a, pid) && etats(b).length === 1) return { r: "plafond", X: etats(b)[0] };
@@ -161,11 +166,26 @@ export function calibrate(ctx) {
     (R.Y ?? []).join("·"), B.id].join("|") : "ampleur";
   const fin = (o) => plage({ pct: false, sur: true, ...o, role: signature });
 
+  const frein = !inter && e && val?.length !== undefined ? freinage(ctx, ref) : null;
+  // la valeur a un sens (le niveau de stabilisation) ; la légende reste générale : Albert peut la préciser
+  if (frein) return plage({ pct: false, sur: false, ...frein, label: `Frein à la croissance (${cible})`,
+    role: `frein||${B.id}` });
+
   if (propre) {
     // b C² : pas un taux, une forme à interpréter
     const sur = !R.puissance.includes(B.id);
     if (R.s > 0 && B.taux) return fin({ min: 0, step: 0.001, pct: true, ...B.taux, label: B.taux.label ?? labelTaux(B, cible), sur });
-    return fin({ value: 0.03, min: 0, max: 0.1, step: 0.001, pct: true, sur,
+    // − b M C dans dC/dt : l'effet d'une autre grandeur, qui annule la croissance quand elle atteint son niveau de référence
+    const autres = R.X.filter((x) => x !== B.id);
+    if (R.s < 0 && autres.length) {
+      const value = deuxChiffres((B.taux?.value ?? 0.03) / autres.reduce((a, x) => a * ref(x), 1));
+      return fin({ value, min: 0, max: rond(4 * value), step: rond(value / 100), sur,
+        label: `Effet de ${autres.map(nomDe).join(" × ")} sur ${cible}` });
+    }
+    if (R.s < 0 && B.perte) return fin({ min: 0, step: 0.001, pct: true, ...B.perte, sur });
+    // une perte propre (− d C) : un tiers du taux propre de la brique, pour qu'elle ne fige pas sa croissance
+    const value = R.s < 0 && B.taux ? deuxChiffres(B.taux.value / 3) : 0.03;
+    return fin({ value, min: 0, max: 0.1, step: 0.001, pct: true, sur,
       label: R.s > 0 ? labelTaux(B, cible) : `Taux de dépréciation (${cible})` });
   }
   // p × S dans l'équation d'un stock, S une variable (un flux) : une unité de S prélève ou apporte p unités
@@ -177,7 +197,9 @@ export function calibrate(ctx) {
     const X = noeuds[R.X], value = deuxChiffres((PLAFOND[X?.kind] ?? 1) * ref(R.X));
     const max = rond(5 * value), min = deuxChiffres(value / 5);
     return fin({ value, min, max, step: rond((max - min) / 200),
-      label: X?.kind === "stock" ? `Capacité du milieu (${nomDe(R.X)})` : `Niveau de saturation (${nomDe(R.X)})` });
+      // le plafond d'un stock dans sa propre équation est sa capacité ; dans celle d'une autre brique, un seuil (M_s)
+      label: X?.kind !== "stock" ? `Niveau de saturation (${nomDe(R.X)})`
+        : R.X === B.id ? `Capacité du milieu (${nomDe(R.X)})` : `Seuil de ${nomDe(R.X)} (${cible})` });
   }
   if (R?.r === "part") {
     const value = deuxChiffres((MARGE_PART * ref(R.X)) / R.Y.reduce((a, y) => a * ref(y), 1));
@@ -200,6 +222,11 @@ export function calibrate(ctx) {
     return fin({ value, min: 0, max: rond(4 * value), sur: false, label: `Échelle de ${nomDe(R.X)} (${cible})` });
   }
   if (R?.r === "duree") return fin({ value: 10, min: 1, max: 50, step: 1, label: `Délai, en années (${cible})` });
+  if (R?.r === "seuil") {
+    // (1 − p/X) : le terme change de signe quand X passe sous p ; par défaut, à la moitié de sa valeur de référence
+    const value = deuxChiffres(0.5 * ref(R.X)), max = rond(2 * ref(R.X));
+    return fin({ value, min: 0, max, step: rond(max / 400), label: `Seuil de ${nomDe(R.X)} (${cible})` });
+  }
 
   // ampleur : |terme(p)| ≈ 5 % par an de la valeur initiale de la grandeur ; ≈ 1 pour une intermédiaire.
   // Seul le terme qui contient p compte : dans a + r C, a se règle sans r.
@@ -223,6 +250,42 @@ export function calibrate(ctx) {
     : source ? (inter ? `Coefficient de ${nomDe(source)} (${cible})` : `Effet de ${nomDe(source)} sur ${cible}`)
     : `Paramètre (${cible})`;
   return fin({ label, value, min: 0, max, step: rond(max / 400), sur: R?.r === "apport" });
+}
+
+/**
+ * Frein : p est dans un terme négatif de l'équation de X, plus que proportionnel à X (b C², R²/K, C²/(k R)),
+ * et l'équation a aussi un terme positif. p fixe alors le niveau où X se stabilise ; on le choisit pour que ce
+ * soit celui de la forme canonique : un stock à son niveau intact, une variable à 50 fois son départ si le frein
+ * dépend d'une autre grandeur (comme k R : part du stock), 30 fois sinon. Les autres grandeurs à leur valeur de départ.
+ * val(x, sous)(p) évalue x avec les grandeurs de sous fixées. Renvoie { value, min, max, step } ou null.
+ */
+function freinage({ e, pid, B, val }, ref) {
+  const T = termes(e).find((t) => contient(t.e, pid));
+  if (!T || T.s * signe(T.e) > 0 || !etats(T.e).includes(B.id)) return null;
+  const x0 = ref(B.id), autres = etats(T.e).filter((x) => x !== B.id).length > 0;
+  const cible = B.kind === "stock" ? PLAFOND.stock * x0 : (autres ? MARGE_PART : PLAFOND.var) * x0;
+  // plus que proportionnel : doubler X fait plus que doubler le terme (p fixé à 1)
+  const t = (x) => Math.abs(val(T.e, { [B.id]: x })(1));
+  const a = t(cible), b = t(2 * cible);
+  if (!(isFinite(a) && isFinite(b) && a > 0 && b / a > 2.2)) return null;
+  // l'équation entière à X = cible, selon p : on cherche p où elle s'annule (changement de signe)
+  const f = (p) => val(e, { [B.id]: cible })(p);
+  let avant = null;
+  for (let k = -120; k <= 120; k++) {
+    const p = 10 ** (k / 10), y = f(p);
+    if (!isFinite(y)) { avant = null; continue; }
+    if (avant && Math.sign(y) !== Math.sign(avant.y) && y !== 0) {
+      let lo = Math.log10(avant.p), hi = Math.log10(p);
+      for (let i = 0; i < 40; i++) {
+        const mi = (lo + hi) / 2, ym = f(10 ** mi);
+        if (Math.sign(ym) === Math.sign(avant.y)) lo = mi; else hi = mi;
+      }
+      const value = deuxChiffres(10 ** ((lo + hi) / 2)), max = rond(4 * value);
+      return { value, min: 0, max, step: rond(max / 400) };
+    }
+    avant = { p, y };
+  }
+  return null;
 }
 
 /** Une plage toujours cohérente : min ≤ valeur ≤ max, un pas d'environ 1/400 de la plage. */

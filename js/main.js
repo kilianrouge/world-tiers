@@ -396,7 +396,8 @@ function badgeSession() {
   b.hidden = !SESSION;
   if (!SESSION) return;
   b.dataset.etat = MOI.refus ? "refus" : etatSession;
-  b.innerHTML = `<i class="point" aria-hidden="true"></i><span>${MOI.refus ? "Non partagé" : esc(monNom())}</span>`;
+  // le nom tiré au hasard (« Héron 27 ») n'est montré qu'à l'enseignant : l'élève voit le sien, ou « Partagé »
+  b.innerHTML = `<i class="point" aria-hidden="true"></i><span>${MOI.refus ? "Non partagé" : MOI.nomChoisi ? esc(MOI.nom) : "Partagé"}</span>`;
   b.title = MOI.refus ? "Votre modèle n'est pas partagé avec l'enseignant"
     : { ouvert: "Votre modèle est visible par l'enseignant", coupe: "Connexion perdue : nouvel essai en cours",
       refuse: "Serveur indisponible" }[etatSession] ?? "Connexion…";
@@ -424,9 +425,9 @@ function dialogueNom(force = false) {
     ${force ? `<header class="dialogue-tete"><h2>Votre nom</h2></header>` : dialogHead("Partage avec l'enseignant")}
     <label class="champ"><span class="etiquette">${force ? "Tapez votre nom pour commencer" : "Votre nom"}</span>
       <input name="nom" maxlength="30" ${force ? "required" : ""} value="${esc(MOI.nomChoisi ? MOI.nom : "")}"
-        placeholder="${force ? "Prénom et nom" : esc(nomAuto(MOI.id))}"></label>
+        placeholder="${force ? "Prénom et nom" : "Prénom ou surnom"}"></label>
     <p class="note">${MOI.refus ? "Votre modèle n'est pas partagé." : "Votre modèle et votre progression sont visibles par l'enseignant pendant 24 h."}
-      ${force ? "" : ` Sans nom, vous apparaissez comme « ${esc(nomAuto(MOI.id))} ».`}</p>
+      ${force ? "" : " Sans nom, l'enseignant voit un nom tiré au hasard."}</p>
     <footer class="dialogue-pied">
       ${force ? "" : `<button type="button" class="btn" data-partage>${MOI.refus ? "Partager à nouveau" : "Ne pas partager mon modèle"}</button>`}
       <button type="submit" class="btn principal">${force ? "Commencer" : "Enregistrer"}</button>

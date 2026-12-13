@@ -2,6 +2,7 @@
 // L'élève voit l'étape et, selon les aides choisies par l'enseignant, la silhouette visée et un indice.
 // Modèle visé (Hubbert de base) :
 //   dC/dt = r C (1 - C/(k A R)),  dR/dt = -C/A + régénération,  dA/dt = a A.
+// Prolongement : la pollution, dM/dt = e C - d M, qui freine la consommation (1 - M/M_s).
 
 import { simulate, setEquation, utilise } from "./model.js";
 
@@ -11,9 +12,9 @@ const i = (t) => Math.round(t / 0.5); // indice d'un instant (pas de sortie : 0,
 function lire(m, res) {
   const node = (lib) => m.nodes.find((n) => n.lib === lib);
   const serie = (lib) => (node(lib) ? res.series[node(lib).id] : null);
-  const C = serie("C"), R = serie("R"), A = serie("A");
-  let ip = 0;
-  if (C) for (let j = 0; j < C.length; j++) if (C[j] > C[ip]) ip = j;
+  const C = serie("C"), R = serie("R"), A = serie("A"), M = serie("M");
+  const pic = (x) => { let ip = 0; if (x) for (let j = 0; j < x.length; j++) if (x[j] > x[ip]) ip = j; return ip; };
+  const ip = pic(C);
   // une brique intervient-elle dans l'équation d'une autre, directement ou par une variable intermédiaire ?
   const agitSur = (src, cible) => {
     const s = node(src)?.id, c = m.nodes.find((n) => n.lib === cible);
@@ -29,11 +30,19 @@ function lire(m, res) {
   };
   // une grandeur figure-t-elle dans sa propre équation (croissance, régénération) ?
   const boucle = (lib) => !!node(lib) && agitSur(lib, lib);
-  return { m, t: res.t, C, R, A, ip, tp: res.t[ip], Cmax: C ? C[ip] : 0, agitSur, boucle, node };
+  return { m, t: res.t, C, R, A, M, ip, tp: res.t[ip], Cmax: C ? C[ip] : 0, ipM: pic(M), agitSur, boucle, node };
 }
 
 const fin = (x) => x[x.length - 1];
 const stable = (x, tol = 0.05) => Math.abs(fin(x) - x[i(150)]) <= tol * Math.abs(fin(x));
+
+/** Le même modèle, sans pollution (M nulle, rien ne l'alimente) : ce que serait la consommation. */
+function sansPollution(m) {
+  const c = JSON.parse(JSON.stringify(m));
+  const M = c.nodes.find((n) => n.lib === "M");
+  if (M) { setEquation(c, M, "0"); if (c.params[M.params.init]) c.params[M.params.init].value = 0; }
+  return lire(c, simulate(c));
+}
 
 /** Le pic de C sans progrès technique (même modèle, A constante). */
 function sansProgres(m) {
@@ -119,10 +128,10 @@ export const MISSIONS = [
   {
     id: "progres",
     titre: "Ajouter le progrès technique",
-    detail: "On tire chaque année plus de service d'une même quantité de ressource : le pic recule.",
-    indice: "Ajoutez l'efficacité A et sa boucle, puis une flèche de A vers C ou vers R.",
+    detail: "Avec une ressource qui ne se renouvelle plus, on tire chaque année plus de service d'une même quantité de ressource : le pic recule.",
+    indice: "Remettez dR/dt = −C (sans la boucle sur R). Ajoutez l'efficacité A et sa boucle, puis une flèche de A vers R : chaque unité consommée prélève moins de ressource.",
     forme: "progres",
-    ensuite: "Dernière étape : rendre le modèle plus facile à lire.",
+    ensuite: "Avant d'aller plus loin : rendre le modèle plus facile à lire.",
     test: (x) => {
       const { C, A, boucle, agitSur } = x;
       if (!A || !C || !boucle("A") || fin(A) < 1.2 * A[0] || !(agitSur("A", "C") || agitSur("A", "R"))) return false;
@@ -136,7 +145,7 @@ export const MISSIONS = [
     detail: "Une variable intermédiaire rapporte la consommation à ce que le stock permet d'extraire ; l'équation de la consommation l'utilise.",
     indice: "Le + propose « Ou créer une variable intermédiaire… ». Tracez vers elle des flèches depuis C et R, puis une flèche d'elle vers C.",
     forme: "pression",
-    ensuite: "Parcours terminé. En mode libre, vous pouvez créer vos propres briques.",
+    ensuite: "Et ce que la consommation rejette ?",
     test: ({ m, C, R, node }) => {
       const c = node("C"), r = node("R");
       if (!C || !R || !c || !r) return false;
@@ -147,6 +156,28 @@ export const MISSIONS = [
         return utilise(m, x, id) || m.nodes.some((y) => y.kind === "aux" && utilise(m, x, y.id) && depend(y, id, vus));
       };
       return m.nodes.some((p) => p.kind === "aux" && utilise(m, c, p.id) && depend(p, r.id) && depend(p, c.id));
+    },
+  },
+  {
+    id: "pollution",
+    titre: "Accumuler la pollution",
+    detail: "La consommation rejette une pollution, dont le milieu absorbe chaque année une part : la pollution culmine après la consommation, puis redescend.",
+    indice: "Ajoutez la pollution M, une flèche de C vers M et une boucle sur M : ce qui entre (une part de C), moins ce que le milieu absorbe (une part de M).",
+    forme: "retard",
+    ensuite: "Et si la pollution freinait à son tour la consommation ?",
+    test: ({ C, M, t, tp, ipM, agitSur, boucle }) =>
+      !!M && !!C && agitSur("C", "M") && boucle("M") && t[ipM] > tp && ipM < M.length - 4 && fin(M) < 0.9 * M[ipM],
+  },
+  {
+    id: "dommages",
+    titre: "Faire peser la pollution",
+    detail: "La pollution freine la consommation : celle-ci plafonne bien plus bas que si la pollution était sans effet.",
+    indice: "Tracez une flèche de M vers C. Dans l'équation de C, la croissance s'annule quand la pollution atteint un seuil M_s, par exemple avec (1 − M/M_s).",
+    forme: "dommages",
+    ensuite: "Parcours terminé. En mode libre, vous pouvez créer vos propres briques.",
+    test: (x) => {
+      if (!x.M || !x.C || !x.agitSur("M", "C") || !x.agitSur("C", "M")) return false;
+      return x.Cmax < 0.7 * sansPollution(x.m).Cmax && x.Cmax > 1.2 * x.C[0];
     },
   },
 ];
@@ -168,6 +199,8 @@ export const FORMES = {
   plateau: { y: (x) => Math.min(1, 0.62 * (1 - Math.exp(-9 * x)) + 0.38 * bosse(x, 0.22, 0.1) + (x > 0.22 ? 0.0 : 0)) },
   progres: { y: (x) => bosse(x, 0.5, 0.17), fantome: (x) => 0.45 * bosse(x, 0.3, 0.12) },
   pression: { y: (x) => 0.04 + 0.86 * (1 - Math.exp(-7 * x)) },
+  retard: { y: (x) => 0.9 * bosse(x, 0.62, 0.2), fantome: (x) => 0.55 * bosse(x, 0.42, 0.13) },
+  dommages: { y: (x) => 0.04 + 0.3 / (1 + Math.exp(-14 * (x - 0.4))), fantome: (x) => 0.9 * bosse(x, 0.6, 0.16) },
 };
 
 export function silhouette(nom) {

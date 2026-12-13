@@ -209,17 +209,18 @@ const reglage = (P) => Object.fromEntries(["value", "min", "max", "step", "pct",
 export function syncParams(m, nFirst = null) {
   const noeuds = {};
   for (const n of m.nodes) {
-    const lib = n.lib && LIB[n.lib], ref = lib && (lib.init ?? lib.base)?.value;
+    const lib = n.lib && LIB[n.lib], ref = lib && (lib.ref ?? (lib.init ?? lib.base)?.value);
     noeuds[n.id] = { nom: n.nom, kind: n.kind, x0: estEtat(n) ? valeurInitiale(m, n) : null, ref };
   }
   const nodes = [...m.nodes];
   if (nFirst) nodes.sort((a, b) => (b === nFirst) - (a === nFirst));
   const vus = new Set(), apres = [];
   const caler = (B, e, s, pid) => {
-    const get = (p) => (r) => r.der ? 0 : r.pid === pid ? p : r.pid ? m.params[r.pid]?.value ?? 1
-      : estEtat(getNode(m, r.id)) ? valeurInitiale(m, getNode(m, r.id)) : 1;
-    const c = calibrate({ e, pid, noeuds, val: (x) => { const fn = toFn(x); return (p) => fn(get(p)); },
-      B: { id: B.id, nom: B.nom, kind: B.kind, x0: noeuds[B.id].x0, taux: B.lib && LIB[B.lib]?.taux } });
+    // sous : des grandeurs fixées à une autre valeur que leur valeur de départ (calibrage d'un frein)
+    const get = (p, sous = {}) => (r) => r.der ? 0 : r.pid === pid ? p : r.pid ? m.params[r.pid]?.value ?? 1
+      : r.id in sous ? sous[r.id] : estEtat(getNode(m, r.id)) ? valeurInitiale(m, getNode(m, r.id)) : 1;
+    const c = calibrate({ e, pid, noeuds, val: (x, sous) => { const fn = toFn(x); return (p) => fn(get(p, sous)); },
+      B: { id: B.id, nom: B.nom, kind: B.kind, x0: noeuds[B.id].x0, taux: B.lib && LIB[B.lib]?.taux, perte: B.lib && LIB[B.lib]?.perte } });
     poser(pid, s.tex, c);
   };
   for (const B of nodes) {

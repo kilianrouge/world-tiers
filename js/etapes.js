@@ -45,6 +45,10 @@ const GESTES = [
     fleche(m, P.id, "C");
     eq(m, "C", "r C (1 - P)");
   },
+  // 8. pollution : M, alimentée par C, absorbée par le milieu
+  (m) => { addNode(m, "M"); fleche(m, "C", "M"); fleche(m, "M", "M"); eq(m, "M", "e C - d M"); },
+  // 9. dommages : M freine la croissance de C
+  (m) => { fleche(m, "M", "C"); eq(m, "C", "r C (1 - P - M/M_s)"); },
 ];
 
 /** Le modèle au début de l'étape k (0 = première), ou à sa fin si solution. */
