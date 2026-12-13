@@ -2,7 +2,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { lireRelais, valider, demander, question } from "../js/albert.js";
-import relais from "../outils/relais-albert.js";
+import relais from "../serveur/albert.js";
+import serveur from "../serveur/sessions.js";
 import { initialModel, addLink, setEquation, getNode, paramsDe, estEtat, valeurInitiale } from "../js/model.js";
 
 test("adresse du relais : https, ou http en local seulement", () => {
@@ -119,4 +120,19 @@ test("relais : la consigne distingue proposition sûre et incertaine ; une répo
     assert.equal(b.envoye, null, "deuxième fois : réponse gardée");
     assert.deepEqual(b.json, a.json);
   } finally { delete globalThis.caches; }
+});
+
+test("le serveur de la classe sert le relais à /albert", async () => {
+  const vrai = globalThis.fetch;
+  globalThis.fetch = async (u) => u.endsWith("/models") ? new Response(JSON.stringify({ data: [{ id: "albert-large", type: "text-generation" }] }))
+    : new Response(JSON.stringify({ choices: [{ message: { content: '{"label": "Taux (consommation)", "value": 0.03, "min": 0, "max": 0.1, "pct": true}' } }] }));
+  try {
+    const q = (origine, env) => serveur.fetch(new Request("https://salle.test/albert", { method: "POST",
+      headers: { Origin: origine, "content-type": "application/json" }, body: JSON.stringify({ parametre: "r", equation: "dC/dt = r C" }) }), env);
+    const ok = await q("http://127.0.0.1:8738", { ALBERT_KEY: "k" });
+    assert.equal(ok.status, 200, "les sites du serveur sont admis (8738 compris)");
+    assert.equal((await ok.json()).value, 0.03);
+    assert.equal((await q("https://ailleurs.example", { ALBERT_KEY: "k" })).status, 403);
+    assert.equal((await q("https://kilianrouge.github.io", {})).status, 500, "sans clé : refus net, la page cesse de demander");
+  } finally { globalThis.fetch = vrai; }
 });

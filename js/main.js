@@ -5,7 +5,7 @@ import { simulate, addNode, addLink, getNode, getLink, removeNode, removeLink, e
   initialModel, VERSION, parseNode, setEquation, nodeVocabulary, usedParams, syncParams, polarites, enCouleur,
   reserves, estEtat, utilise, migrer, paramsDe, valeurInitiale } from "./model.js";
 import { plage } from "./calibrage.js";
-import { lireRelais, question, demander } from "./albert.js";
+import { lireRelais, relaisDe, question, demander } from "./albert.js";
 import { serveurDe, connecter, urlWs, nomAuto, SITE } from "./session.js";
 import { modeleEtape } from "./etapes.js";
 import { NOMS_FONCTIONS, surligner, toTex } from "./expr.js";
@@ -41,8 +41,10 @@ const AIDE = { ...LIEN.aides };
 // sans l'aide « explications », le message dit ce qui ne va pas, pas quelle flèche tracer
 const message = (err) => (err && !AIDE.explications ? err.replace(/ : tracez .*$/, ".") : err);
 const couleur = (x) => (AIDE.couleurs ? enCouleur(x) : x.tex);
-// le relais Albert, s'il est réglé (lien ou enseignant) : consulté pour chaque paramètre nouveau
-let RELAIS = PROJECTION ? null : LIEN.relais;
+// le relais Albert, consulté pour chaque paramètre nouveau : celui du serveur de la classe, sauf si le lien
+// ou l'enseignant en donne un autre
+const RELAIS_DEFAUT = LIEN.relais ?? relaisDe(serveurDe(location.search));
+let RELAIS = PROJECTION ? null : RELAIS_DEFAUT;
 
 const S = {
   m: null, sel: null, res: null, ghost: null, err: null, hist: [], fut: [],
@@ -386,7 +388,7 @@ function envoyerModele(maintenant = false) {
 function appliquerConfig(c) {
   modeImpose = c.mode || LIEN.mode;
   Object.assign(AIDE, c.aides ?? LIEN.aides);
-  RELAIS = c.albert ? lireRelais(`?albert=${encodeURIComponent(c.albert)}`) : LIEN.relais;
+  RELAIS = c.albert ? lireRelais(`?albert=${encodeURIComponent(c.albert)}`) : RELAIS_DEFAUT;
   S.classe = { masquees: new Set(c.masquees ?? []), imposee: c.imposee ?? null };
   demanderNomSiExige(!!c.nomExige);
   const quoi = calerParcours();
@@ -497,10 +499,11 @@ function recevoirProjection(e) {
 const KEY_ALBERT = "world-tiers:albert:v1";
 const EN_VOL = 3; // questions en cours à la fois, au plus : une étape entière ne part pas d'un bloc
 const enCours = new Set(), echecs = new Set();
-let albertTimer = null;
+let albertTimer = null, pannes = 0; // trois échecs de suite (relais sans clé, Albert absent) : on n'insiste plus
+
 const memoire = () => { try { return JSON.parse(localStorage.getItem(KEY_ALBERT)) ?? {}; } catch { return {}; } };
 function consulterAlbert() {
-  if (!RELAIS) return;
+  if (!RELAIS || pannes >= 3) return;
   clearTimeout(albertTimer);
   albertTimer = setTimeout(() => {
     const attente = Object.entries(S.m.params)
@@ -516,8 +519,9 @@ function consulterAlbert() {
       enCours.add(cle);
       demander(RELAIS, q).then((r) => {
         try { localStorage.setItem(KEY_ALBERT, JSON.stringify({ ...memoire(), [cle]: r })); } catch { /* rien */ }
+        pannes = 0;
         appliquerAlbert(pid, P.role, r, true);
-      }, () => echecs.add(cle)).finally(() => { enCours.delete(cle); consulterAlbert(); });
+      }, () => { echecs.add(cle); pannes++; }).finally(() => { enCours.delete(cle); consulterAlbert(); });
     }
   }, 1200);
 }

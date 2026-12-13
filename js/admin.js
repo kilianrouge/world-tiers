@@ -5,7 +5,7 @@
 
 import { AIDES } from "./aides.js";
 import { MISSIONS } from "./objectifs.js";
-import { lireRelais, demander } from "./albert.js";
+import { lireRelais, relaisDe, demander } from "./albert.js";
 import { connecter, urlWs, serveurDe, nomAuto } from "./session.js";
 import { simulate, systemTex, enCouleur, estEtat, migrer, VERSION } from "./model.js";
 import { modeleEtape } from "./etapes.js";
@@ -43,8 +43,10 @@ let retirees = 0;
 let vu = null; // { id } : une session ; { etape, solution } : un modèle d'étape
 
 const connecte = () => etat === "ouvert";
-const relais = () => (R.albert ? lireRelais(`?albert=${encodeURIComponent(R.albert)}`) : null);
-const configDe = () => ({ mode: R.mode, aides: R.aides, albert: relais()?.replace(/\/$/, "") ?? "", masquees: R.masquees,
+// le relais Albert : celui du serveur de la classe, sauf si l'enseignant en donne un autre
+const autreRelais = () => (R.albert ? lireRelais(`?albert=${encodeURIComponent(R.albert)}`) : null);
+const relais = () => (R.albert ? autreRelais() : relaisDe(SERVEUR));
+const configDe = () => ({ mode: R.mode, aides: R.aides, albert: autreRelais()?.replace(/\/$/, "") ?? "", masquees: R.masquees,
   imposee: R.imposee, nomExige: !!R.nomExige });
 
 /** Un changement de réglage : gardé ici, et envoyé à toutes les sessions. */
@@ -122,7 +124,7 @@ $("#defaut").addEventListener("click", () => { changer({ aides: aidesDefaut() })
 $("#tester").addEventListener("click", async () => {
   const st = $("#statut-albert");
   const url = relais();
-  if (!url) { st.textContent = R.albert ? "Adresse invalide : elle doit commencer par https://." : "Donnez d'abord l'adresse du relais."; return; }
+  if (!url) { st.textContent = "Adresse invalide : elle doit commencer par https://."; return; }
   st.textContent = "Question envoyée à Albert…";
   try {
     const r = await demander(url, {

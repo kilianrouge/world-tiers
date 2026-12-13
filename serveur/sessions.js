@@ -6,7 +6,11 @@
 // peut en retirer de la liste, et règle l'app pour tous : mode, aides, relais Albert, étapes masquées,
 // étape imposée, nom obligatoire.
 //
+// Il sert aussi le relais Albert (/albert, voir albert.js).
+//
 // Déploiement : cd serveur && npx wrangler deploy (voir wrangler.jsonc). Essai local : npx wrangler dev
+
+import relais from "./albert.js";
 
 const ORIGINES_DEFAUT = "https://kilianrouge.github.io,http://127.0.0.1:8737,http://127.0.0.1:8738,http://localhost:8737";
 const VINGT_QUATRE_H = 24 * 3600 * 1000;
@@ -65,8 +69,12 @@ function entetes(req, env) {
 
 export default {
   async fetch(req, env) {
-    const { permise, h } = entetes(req, env);
     const url = new URL(req.url);
+    // le relais Albert : /albert (questions) et /albert/modeles (la liste des modèles), mêmes sites autorisés
+    if (url.pathname === "/albert" || url.pathname.startsWith("/albert/"))
+      return relais.fetch(new Request(`https://relais${url.pathname.slice(7) || "/"}`, req),
+        { ...env, ORIGINES: env.ORIGINES ?? ORIGINES_DEFAUT });
+    const { permise, h } = entetes(req, env);
     if (req.method === "OPTIONS") return new Response(null, { status: permise ? 204 : 403, headers: h });
     // un navigateur envoie toujours Origin : on refuse les autres sites (le WebSocket compris)
     if (!permise) return new Response(JSON.stringify({ erreur: "origine non autorisée" }), { status: 403, headers: h });

@@ -81,7 +81,7 @@ npm test
 | `js/model.js` | grammaire (stocks, variables, flèches, équations, paramètres automatiques), simulation, signes, équations LaTeX |
 | `js/library.js` | bibliothèque : briques et leur taux propre |
 | `js/calibrage.js` | valeur, plage et légende d'un paramètre nouveau |
-| `js/albert.js`, `outils/relais-albert.js` | repli sur Albert : client et relais |
+| `js/albert.js`, `serveur/albert.js` | Albert : client et relais (servi par le serveur de la classe) |
 | `js/canvas.js` | schéma interactif : outils sélection et lien |
 | `js/icones.js` | icônes de l'interface |
 | `js/chart.js` | graphe temporel |
@@ -150,9 +150,11 @@ L'estimation locale s'affiche aussitôt et lui sert de proposition (dite sûre o
 une valeur d'Albert à plus d'un facteur 10 de la valeur locale est écartée (sa légende et sa plage restent).
 Trois questions au plus sont en cours à la fois.
 L'API Albert n'accepte pas les appels directs d'une page web, et une clé écrite dans la page serait lisible
-par les élèves : on passe par un relais, `outils/relais-albert.js`, un Cloudflare Worker gratuit qui garde la clé,
-écrit lui-même la consigne et ne renvoie que `{ label, value, min, max, pct }` (mode d'emploi en tête du fichier).
-Son adresse se règle sur la page enseignant (bouton « Tester le relais ») et voyage dans le lien élève (`?albert=…`).
+par les élèves : on passe par un relais, `serveur/albert.js`, servi par le serveur de la classe à `/albert`, qui garde
+la clé, écrit lui-même la consigne et ne renvoie que `{ label, value, min, max, pct }`. L'app le connaît d'office ;
+il est mis en ligne avec le serveur (`cd serveur && npx wrangler deploy`). La clé se donne une seule fois :
+`npx wrangler secret put ALBERT_KEY`. Un autre relais peut être donné sur la page enseignant ou dans le lien (`?albert=…`).
+Après trois échecs de suite (pas de clé, Albert absent), la page cesse de demander.
 La réponse est vérifiée, appliquée tant que le paramètre n'a pas bougé de place ni été réglé, et gardée en mémoire :
 la même question n'est posée qu'une fois par navigateur, et le relais garde 30 jours ses réponses pour toute la classe. Sans relais, ou si Albert ne répond pas, l'estimation locale reste.
 

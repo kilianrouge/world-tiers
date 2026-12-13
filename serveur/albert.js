@@ -1,22 +1,19 @@
-// Relais Albert pour World⅓ : un Cloudflare Worker (gratuit) qui garde la clé de l'enseignant.
+// Relais Albert de World⅓, servi par le serveur de la classe (sessions.js) à l'adresse /albert :
+// https://world-tiers-salle.kilian-rouge.workers.dev/albert. L'app le connaît d'office : rien à régler.
 //
 // Pourquoi un relais : l'API Albert n'accepte pas les appels directs d'une page web (pas de CORS),
 // et une clé écrite dans la page serait lisible par tous les élèves.
 // Le relais n'est pas un accès libre à Albert : il n'accepte que des questions de calibrage
 // (champs courts, vérifiés), écrit lui-même la consigne, et ne renvoie que { label, value, min, max, pct }.
 //
-// Mise en place (une fois) :
-//   1. dash.cloudflare.com → Workers & Pages → Créer → Worker ; coller ce fichier ; déployer.
-//   2. Réglages du Worker → Variables :
-//        ALBERT_KEY  (secret)  la clé de l'API Albert
-//        ORIGINES    (texte, facultatif)  sites autorisés, séparés par des virgules
-//                    par défaut : https://kilianrouge.github.io,http://127.0.0.1:8737
-//        MODELE      (texte, facultatif)  par défaut : choisi dans la liste d'Albert (openweight-medium de
-//                    préférence) ; https://….workers.dev/modeles montre la liste et le modèle choisi
-//   3. Copier l'adresse du Worker (https://….workers.dev) dans la page enseignant, rubrique Albert.
+// Réglages du Worker (serveur/) :
+//   ALBERT_KEY  (secret, une seule fois)  cd serveur && npx wrangler secret put ALBERT_KEY
+//   MODELE      (facultatif)  par défaut : choisi dans la liste d'Albert (openweight-medium de préférence) ;
+//               …/albert/modeles montre la liste et le modèle choisi
+// Il est mis en ligne avec le serveur : cd serveur && npx wrangler deploy
 //
 // Tester sans navigateur :
-//   curl -X POST https://….workers.dev -H 'Origin: https://kilianrouge.github.io' \
+//   curl -X POST https://world-tiers-salle.kilian-rouge.workers.dev/albert -H 'Origin: https://kilianrouge.github.io' \
 //     -H 'content-type: application/json' -d '{"parametre":"b","equation":"dC/dt = r C - b C^2","briques":[]}'
 
 const BASE = "https://albert.api.etalab.gouv.fr/v1";

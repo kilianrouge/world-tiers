@@ -2,11 +2,14 @@
 // local (calibrage.js) répond tout de suite et sert de proposition ; il dit si elle est sûre (sur : true, une forme
 // reconnue : taux, plafond…) ou non (sur : false : b C², exp(-c/R), effet d'une brique dans un terme composé…).
 //
-// Albert n'accepte pas les appels directs d'une page web : on passe par un relais (outils/relais-albert.js)
-// qui garde la clé de l'enseignant et écrit lui-même la consigne. Son adresse voyage dans le lien élève
-// (?albert=https://…), réglée sur la page enseignant. Sans relais, rien n'est demandé.
+// Albert n'accepte pas les appels directs d'une page web : on passe par un relais (serveur/albert.js, servi par
+// le serveur de la classe à /albert) qui garde la clé et écrit lui-même la consigne. L'app le connaît d'office ;
+// un autre relais peut être donné dans le lien (?albert=https://…) ou sur la page enseignant.
 
 const texte = (tex) => String(tex ?? "").replace(/\\mathit\{([^}]*)\}/g, "$1").replace(/\\([A-Za-z]+)\s*/g, "$1").replace(/[{}]/g, "");
+
+/** Le relais par défaut : celui du serveur de la classe. */
+export const relaisDe = (serveur) => `${serveur}/albert`;
 
 /** L'adresse du relais lue dans le lien : https (ou http en local), sinon null. */
 export function lireRelais(search) {
