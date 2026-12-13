@@ -2,12 +2,11 @@
 //
 // Chaque élève qui ouvre l'app sur le site principal a une session (WebSocket /eleve?id=…&nom=…) :
 // son modèle et son étape y arrivent à chaque changement. Une session sans activité depuis 24 h est effacée.
-// L'enseignant (WebSocket /admin, puis message { t: "auth", cle }) voit les sessions des dernières 24 h,
+// La page enseignant (WebSocket /admin, sans clé : son lien suffit) voit les sessions des dernières 24 h,
 // peut en retirer de la liste, et règle l'app pour tous : mode, aides, relais Albert, étapes masquées,
-// étape imposée, nom obligatoire. La clé est un secret du Worker : npx wrangler secret put CLE_ENSEIGNANT --name world-tiers-salle
+// étape imposée, nom obligatoire.
 //
 // Déploiement : cd serveur && npx wrangler deploy (voir wrangler.jsonc). Essai local : npx wrangler dev
-// (clé d'essai dans serveur/.dev.vars, non publié).
 
 const ORIGINES_DEFAUT = "https://kilianrouge.github.io,http://127.0.0.1:8737,http://127.0.0.1:8738,http://localhost:8737";
 const VINGT_QUATRE_H = 24 * 3600 * 1000;
@@ -46,11 +45,6 @@ export function vue(s, enLigne) {
 export const nomPropre = (p) => String(p ?? "").replace(/[\u0000-\u001f<>]/g, "").trim().slice(0, 30);
 export const idPropre = (x) => (typeof x === "string" && /^[A-Za-z0-9-]{8,40}$/.test(x) ? x : null);
 export const recente = (s, maintenant) => maintenant - (s.maj ?? s.cree ?? 0) < VINGT_QUATRE_H;
-
-async function empreinte(texte) {
-  const h = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(texte));
-  return [...new Uint8Array(h)].map((b) => b.toString(16).padStart(2, "0")).join("");
-}
 
 // ---------- le Worker : routes et CORS ----------
 
@@ -91,13 +85,12 @@ export class Classe {
   constructor(ctx, env) {
     this.ctx = ctx;
     this.env = env;
-    this.echecs = new Map(); // essais de clé manqués, par adresse (perdu en hibernation : suffisant)
   }
 
   async config() { return (await this.ctx.storage.get("config")) ?? CONFIG_DEFAUT; }
   enLigne(id, sauf = null) { return this.ctx.getWebSockets(`e:${id}`).some((w) => w !== sauf); }
   envoyer(ws, msg) { try { ws.send(JSON.stringify(msg)); } catch { /* fermé */ } }
-  admins() { return this.ctx.getWebSockets("admin").filter((w) => w.deserializeAttachment()?.ok); }
+  admins() { return this.ctx.getWebSockets("admin"); }
   auxAdmins(msg) { for (const w of this.admins()) this.envoyer(w, msg); }
 
   async sessions() {
@@ -143,7 +136,9 @@ export class Classe {
       await this.veiller();
     } else {
       this.ctx.acceptWebSocket(serveur, ["admin"]);
-      serveur.serializeAttachment({ role: "admin", ok: false, ip: req.headers.get("CF-Connecting-IP") ?? "" });
+      serveur.serializeAttachment({ role: "admin" });
+      this.envoyer(serveur, { t: "config", config: await this.config() });
+      this.envoyer(serveur, { t: "sessions", ...(await this.listeAdmin()) });
     }
     return new Response(null, { status: 101, webSocket: client });
   }
@@ -181,24 +176,6 @@ export class Classe {
     }
 
     if (a.role !== "admin") return;
-    if (!a.ok) {
-      if (msg.t !== "auth") return;
-      const attendue = this.env.CLE_ENSEIGNANT;
-      if (!attendue) { this.envoyer(ws, { t: "erreur", code: "sans-cle" }); ws.close(4003, "clé non configurée"); return; }
-      const n = this.echecs.get(a.ip) ?? 0;
-      const bonne = n < 10 && typeof msg.cle === "string" && (await empreinte(msg.cle)) === (await empreinte(attendue));
-      if (!bonne) {
-        this.echecs.set(a.ip, n + 1);
-        this.envoyer(ws, { t: "erreur", code: n >= 10 ? "trop" : "refusee" });
-        ws.close(4003, "clé refusée");
-        return;
-      }
-      this.echecs.delete(a.ip);
-      ws.serializeAttachment({ ...a, ok: true });
-      this.envoyer(ws, { t: "config", config: await this.config() });
-      this.envoyer(ws, { t: "sessions", ...(await this.listeAdmin()) });
-      return;
-    }
     if (msg.t === "config") {
       const config = nettoyerConfig(msg.config);
       await this.ctx.storage.put("config", config);

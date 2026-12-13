@@ -491,7 +491,7 @@ body.tiroir-ferme .tiroir { margin-left: -340px; }
 .carte-ouvrir:hover { border-color: var(--petrole); box-shadow: 0 2px 8px rgba(6, 100, 110, .1); }
 .carte-tete { display: flex; align-items: center; gap: 8px; padding-right: 22px; }
 .carte-tete b { font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.carte-eleve .point, .acces-ok .point { background: var(--petrole); }
+.carte-eleve .point { background: var(--petrole); }
 .carte-eleve.hors-ligne .point { background: var(--bord-fort); }
 .carte-eleve.hors-ligne .carte-ouvrir { background: var(--gris); }
 .carte-quand { margin-left: auto; font-size: 12px; color: var(--texte-3); white-space: nowrap; }
@@ -520,9 +520,6 @@ body.projection .marque { visibility: hidden; }
 .mission-retour { flex-basis: 100%; justify-content: flex-start; text-align: left; margin-top: 6px; }
 .feuille[data-bloque="1"] .feuille-fond { background: rgba(26, 34, 38, .55); }
 /* page enseignant : sessions avec aperçus, étapes */
-.acces-ok { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 13px; }
-.acces-erreur { color: var(--brique); margin-top: 8px; }
-.acces-erreur code { color: var(--texte); word-break: break-all; }
 .bascule { display: grid; cursor: pointer; flex: none; }
 .bascule input { position: absolute; opacity: 0; pointer-events: none; }
 .bascule input:checked + .interrupteur { background: var(--petrole); }

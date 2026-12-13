@@ -29,25 +29,22 @@ export function nomAuto(id) {
 }
 
 /**
- * Une connexion qui se rétablit seule. etat(e) : "ouvert", "coupe" (on réessaie), "refuse" (fermée par le
- * serveur avec le code 4003 : clé refusée ; ou jamais ouverte après plusieurs essais).
- * envoyer(msg) : envoie, ou garde le dernier message jusqu'à la reconnexion. auth : premier message à chaque ouverture.
+ * Une connexion qui se rétablit seule. etat(e) : "ouvert", "coupe" (on réessaie), "refuse" (jamais ouverte
+ * après plusieurs essais ; on réessaie quand même). envoyer(msg) : envoie, ou garde le dernier message jusqu'à la reconnexion.
  */
-export function connecter(url, { message, etat = () => {}, auth = null }) {
+export function connecter(url, { message, etat = () => {} }) {
   let ws = null, fini = false, delai = 1000, echecs = 0, ouvertUneFois = false, enAttente = null;
   const ouvrir = () => {
     ws = new WebSocket(url);
     ws.onopen = () => {
       delai = 1000; echecs = 0; ouvertUneFois = true;
-      if (auth) ws.send(JSON.stringify(auth));
       etat("ouvert");
       if (enAttente) { ws.send(enAttente); enAttente = null; }
     };
     ws.onmessage = (e) => { try { message(JSON.parse(e.data)); } catch { /* message illisible */ } };
     ws.onclose = (e) => {
       if (fini) return;
-      if (e.code === 4003 || (!ouvertUneFois && ++echecs >= 4)) { fini = true; etat("refuse"); return; }
-      etat("coupe");
+      etat(!ouvertUneFois && ++echecs >= 4 ? "refuse" : "coupe"); // on réessaie toujours, de plus en plus lentement
       setTimeout(ouvrir, delai);
       delai = Math.min(delai * 2, 30000);
     };

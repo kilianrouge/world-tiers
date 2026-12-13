@@ -27,7 +27,6 @@ en haut ; depuis ce badge, il peut aussi refuser le partage de son modèle.
 
 Le menu latéral (bouton en haut à gauche, s'ouvre et se ferme) :
 
-- **Accès** : la clé enseignant (secret du serveur, voir plus bas) ;
 - **Élèves** : **nom obligatoire** (chaque élève sans nom doit le taper avant de continuer) ;
 - **Parcours** : cliquer sur une étape ouvre son modèle sur l'écran de l'enseignant, au **point de départ** ou à la
   **solution** (`js/etapes.js`) ; masquer ou remettre une étape ; **imposer** une étape à tous : chaque élève passe à cette
@@ -39,8 +38,8 @@ Ces réglages partent en direct vers toutes les sessions. Sans serveur, ils peuv
 (`?mode=guide&etape=3&aides=…&sans=pression`), et un modèle partagé par un élève garde les mêmes réglages.
 
 Le serveur est un Cloudflare Worker avec un objet durable (`serveur/sessions.js`, WebSocket). Mise en ligne :
-`cd serveur && npx wrangler deploy`. La clé enseignant est un secret, choisi et tapé par l'enseignant :
-`npx wrangler secret put CLE_ENSEIGNANT --name world-tiers-salle`. Une session sans activité depuis 24 h est effacée.
+`cd serveur && npx wrangler deploy`. Pas de clé : le lien de la page enseignant suffit. Une session sans activité
+depuis 24 h est effacée.
 
 | Aide | Par défaut | Effet |
 |---|---|---|

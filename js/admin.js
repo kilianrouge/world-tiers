@@ -1,6 +1,6 @@
 // Page enseignant. Au centre : les sessions des élèves des dernières 24 h, chacune avec l'aperçu de ses
-// courbes et de ses équations ; un clic l'ouvre en grand pour la projeter. Dans le menu latéral : l'accès
-// (clé enseignant), le nom obligatoire, le parcours (ouvrir un modèle à une étape, masquer, imposer, rendre
+// courbes et de ses équations ; un clic l'ouvre en grand pour la projeter. Pas de clé : le lien de la page
+// suffit. Dans le menu latéral : le nom obligatoire, le parcours (ouvrir un modèle à une étape, masquer, imposer, rendre
 // la main), le mode, les aides, Albert. Les réglages partent en direct vers toutes les sessions.
 
 import { AIDES } from "./aides.js";
@@ -11,7 +11,8 @@ import { simulate, systemTex, enCouleur, estEtat } from "./model.js";
 import { modeleEtape } from "./etapes.js";
 import { poserIcones } from "./icones.js";
 
-const KEY = "world-tiers:admin", KEY_CLE = "world-tiers:admin:cle", KEY_TIROIR = "world-tiers:admin:tiroir";
+const KEY = "world-tiers:admin", KEY_TIROIR = "world-tiers:admin:tiroir";
+try { localStorage.removeItem("world-tiers:admin:cle"); } catch { /* l'ancienne clé enseignant, devenue inutile */ }
 const SERVEUR = serveurDe(location.search);
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -36,13 +37,12 @@ const aidesDefaut = () => Object.fromEntries(AIDES.map((a) => [a.id, a.defaut]))
 let R = { mode: "", albert: "", masquees: [], imposee: null, nomExige: false, ...(lire(KEY) ?? {}) };
 R.aides = { ...aidesDefaut(), ...R.aides };
 
-let cle = lire(KEY_CLE);
-let lien = null, etat = "", erreur = "";
+let lien = null, etat = "";
 const sessions = new Map();
 let retirees = 0;
 let vu = null; // { id } : une session ; { etape, solution } : un modèle d'étape
 
-const connecte = () => etat === "ouvert" && !erreur;
+const connecte = () => etat === "ouvert";
 const relais = () => (R.albert ? lireRelais(`?albert=${encodeURIComponent(R.albert)}`) : null);
 const configDe = () => ({ mode: R.mode, aides: R.aides, albert: relais()?.replace(/\/$/, "") ?? "", masquees: R.masquees,
   imposee: R.imposee, nomExige: !!R.nomExige });
@@ -62,32 +62,6 @@ $("#aides").innerHTML = groupes.map((g) => `<fieldset class="admin-groupe"><lege
   ${AIDES.filter((a) => a.groupe === g).map((a) => `<label class="admin-aide">
     <input type="checkbox" name="aide" value="${a.id}"><span class="interrupteur" aria-hidden="true"></span>
     <span><b>${esc(a.nom)}</b><span>${esc(a.detail)}</span></span></label>`).join("")}</fieldset>`).join("");
-
-function blocAcces() {
-  const b = $("#bloc-acces");
-  if (connecte()) {
-    b.innerHTML = `<h2>Accès</h2><div class="acces-ok"><i class="point" aria-hidden="true"></i>Connecté : sessions et réglages en direct
-      <button class="btn lien" type="button" data-oublier>Changer de clé</button></div>`;
-  } else {
-    const msg = { "sans-cle": `Le serveur n'a pas encore de clé enseignant. Choisissez-en une et enregistrez-la depuis le dossier
-        world-tiers : <code>npx wrangler secret put CLE_ENSEIGNANT --name world-tiers-salle</code>`,
-      refusee: "Clé refusée.", trop: "Trop d'essais : réessayez dans quelques minutes." }[erreur]
-      ?? (cle && etat === "coupe" ? "Serveur injoignable : nouvel essai en cours…" : "");
-    b.innerHTML = `<h2>Accès</h2>
-      <p class="tiroir-note">La clé enseignant donne accès aux sessions des élèves et aux réglages en direct.</p>
-      <div class="lien-ligne"><input type="password" name="cle" placeholder="Clé enseignant" autocomplete="current-password" aria-label="Clé enseignant">
-        <button class="btn principal" type="button" data-connecter>Se connecter</button></div>
-      ${msg ? `<p class="tiroir-note acces-erreur">${msg}</p>` : ""}`;
-  }
-  $("[data-connecter]", b)?.addEventListener("click", () => seConnecter($('input[name="cle"]', b).value.trim()));
-  $('input[name="cle"]', b)?.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); seConnecter(e.target.value.trim()); } });
-  $("[data-oublier]", b)?.addEventListener("click", () => {
-    lien?.fermer(); lien = null; cle = null; etat = ""; erreur = "";
-    localStorage.removeItem(KEY_CLE);
-    sessions.clear();
-    afficher();
-  });
-}
 
 function blocParcours() {
   const imp = MISSIONS.find((M) => M.id === R.imposee), ok = connecte();
@@ -128,7 +102,6 @@ function afficher() {
   f.elements.nomExige.disabled = !ok;
   f.elements.albert.disabled = !ok;
   if (document.activeElement !== f.elements.albert) f.elements.albert.value = R.albert ?? "";
-  blocAcces();
   blocParcours();
   afficherSessions();
 }
@@ -173,27 +146,13 @@ $("#btn-tiroir").addEventListener("click", () => tiroir(document.body.classList.
 
 // ---------- connexion ----------
 
-function seConnecter(nouvelle) {
-  if (!nouvelle) return;
-  cle = nouvelle;
-  ecrire(KEY_CLE, cle);
-  erreur = "";
-  connecterServeur();
-}
-
 function connecterServeur() {
   lien?.fermer();
   etat = "";
   lien = connecter(urlWs(SERVEUR, "admin"), {
-    auth: { t: "auth", cle },
-    etat: (e) => {
-      etat = e;
-      if (e === "refuse" && erreur !== "sans-cle") { localStorage.removeItem(KEY_CLE); cle = null; }
-      afficher();
-    },
+    etat: (e) => { etat = e; afficher(); },
     message: (m) => {
-      if (m.t === "erreur") { erreur = m.code; afficher(); }
-      else if (m.t === "config") {
+      if (m.t === "config") {
         const c = m.config;
         Object.assign(R, { mode: c.mode, aides: c.aides ? { ...aidesDefaut(), ...c.aides } : R.aides,
           albert: c.albert || R.albert, masquees: c.masquees ?? [], imposee: c.imposee ?? null, nomExige: !!c.nomExige });
@@ -274,10 +233,8 @@ function afficherSessions() {
   const c = $("#classe");
   if (!connecte()) {
     c.innerHTML = `<div class="classe-vide"><h2>Les sessions des élèves</h2>
-      <p>Connectez-vous avec la clé enseignant pour voir les modèles des élèves des dernières 24 heures.</p>
-      <p>Sans connexion, vous pouvez déjà ouvrir le modèle d'une étape : cliquez sur l'étape dans le parcours.</p>
-      <button class="btn principal" type="button" data-acces>Se connecter</button></div>`;
-    $("[data-acces]", c).addEventListener("click", () => { tiroir(true); $('#bloc-acces input[name="cle"]')?.focus(); });
+      <p>${etat === "" ? "Connexion au serveur…" : "Serveur injoignable : nouvel essai en cours…"}</p>
+      <p>En attendant, vous pouvez ouvrir le modèle d'une étape : cliquez sur l'étape dans le parcours.</p></div>`;
     return;
   }
   const liste = [...sessions.values()].sort((a, b) => (b.enLigne - a.enLigne) || (b.maj - a.maj));
@@ -376,4 +333,4 @@ document.addEventListener("keydown", (e) => {
 poserIcones();
 tiroir(lire(KEY_TIROIR) ?? true);
 afficher();
-if (cle) connecterServeur();
+connecterServeur();
