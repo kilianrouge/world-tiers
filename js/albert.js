@@ -52,10 +52,16 @@ export function valider(r) {
   const label = String(r.label ?? "").replace(/[<>]/g, "").replace(/\s+/g, " ").trim().slice(0, 90);
   let value = Number(r.value), min = Number(r.min), max = Number(r.max);
   if (!label || !isFinite(value) || Math.abs(value) > 1e9) return null;
+  let pct = !!r.pct;
+  // un taux donné en pourcent (3 pour 3 %) : ramené en part (0,03) ; un taux ne dépasse pas 100 %
+  if (pct && Math.abs(value) > 1) {
+    if (Math.abs(value) <= 100) { value /= 100; min /= 100; max /= 100; } else pct = false;
+  }
+  if (pct && max > 1) max = 1;
   if (!isFinite(min) || min > value) min = value >= 0 ? 0 : -rond(4 * -value);
   if (!isFinite(max) || max <= value) max = rond(Math.max(4 * Math.abs(value), 1e-9));
   if (max <= min) return null;
-  return { label: label[0].toUpperCase() + label.slice(1), value, min, max, step: rond((max - min) / 400), pct: !!r.pct && max <= 5 };
+  return { label: label[0].toUpperCase() + label.slice(1), value, min, max, step: rond((max - min) / 400), pct };
 }
 
 /** Demande au relais ; renvoie la réponse validée, ou lève une erreur. */

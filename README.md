@@ -167,6 +167,15 @@ Modèle visé (Hubbert de base) : dC/dt = r C (1 − C/(k A R)), dR/dt = −C/A 
    utilisée `C/A` ; le pic recule. Le progrès vaut 1 %/an : à 3 %, comme la consommation, il n'y a plus de pic)
 7. Nommer la pression sur la ressource (variable intermédiaire P = `C/(k A R)`, utilisée par C : `r C (1 - P)`)
 
+Puis les briques économiques (le prix, le capital, le coût d'extraction, la substitution) :
+
+8. Faire monter le prix (p = `R_0/R`, p → C : `r C (1 - P) - e (p - 1) C`) : la demande ralentit, la ressource dure plus longtemps
+9. Produire avec du capital (dK/dt = `s C - d K`, C rejoint `min(K/v, k A R)` en T années) : la croissance vient
+   de l'épargne ; capital figé, plus de croissance
+10. Faire payer l'extraction (c_R = `c_0 R_0/R`, l'épargne porte sur `s C/(1 + c_R)`) : la ressource s'épuise moins vite
+11. Substituer à la ressource (p → R : `-C/(A p^sigma)`, et `k A R p^sigma` dans la limite de production) : la
+    ressource utilisée par unité produite baisse quand le prix monte
+
 L'enseignant choisit l'étape de départ sur la page enseignant (ou `?etape=5` dans le lien).
 
 ## Mise à jour du site

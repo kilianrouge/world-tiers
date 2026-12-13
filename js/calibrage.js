@@ -132,6 +132,15 @@ function profond(e, pid, ferme = true) {
     if (estP(b, pid) && etats(a).length === 1 && e.t === "sub") return { r: "plafond", X: etats(a)[0] };
   }
   if (e.t === "pow" && contient(e.b, pid)) return { r: "exposant", X: etats(e.a)[0] };
+  // min(K/v, k A R) : ce que chaque facteur permet de produire. X/p : un rapport (v) ; p × grandeurs : une part (k)
+  if (e.t === "fn" && (e.f === "min" || e.f === "max")) {
+    for (const a of e.args) {
+      if (!contient(a, pid)) continue;
+      const F = facteurs(a), ici = F.find((f) => estP(f.e, pid)), X = etats(a);
+      if (!ici || !X.length || F.length - 1 !== X.length) break;
+      return ici.den ? { r: "rapport", X: X[0] } : { r: "part", X: null, Y: X };
+    }
+  }
   const sousFerme = e.t === "sub" || e.t === "add" ? true : e.t === "mul" || e.t === "neg" ? ferme : false;
   for (const x of [e.a, e.b, ...(e.args ?? [])]) {
     const r = x && profond(x, pid, sousFerme);
@@ -171,9 +180,23 @@ export function calibrate(ctx) {
   if (frein) return plage({ pct: false, sur: false, ...frein, label: `Frein à la croissance (${cible})`,
     role: `frein||${B.id}` });
 
+  // le capital : s C dans dK/dt (épargne) ; une variable intermédiaire : son coefficient (c_0 R_0/R)
+  if (B.apport && R?.r === "taux" && !inter && !propre && R.s > 0 && source && noeuds[source]?.kind === "var")
+    return fin({ ...B.apport });
+  if (B.coef && inter && R?.r === "taux" && R.s > 0) return fin({ ...B.coef });
   if (propre) {
     // b C² : pas un taux, une forme à interpréter
     const sur = !R.puissance.includes(B.id);
+    // g C R : le taux porte sur un terme où une autre grandeur multiplie ; au départ, le terme vaut le taux propre (3 % de C)
+    const facteursAutres = R.direct.filter((x) => x !== B.id);
+    if (R.s > 0 && facteursAutres.length && val) {
+      const T = termes(e).find((x) => contient(x.e, pid))?.e, t1 = T ? Math.abs(val(T)(1)) : NaN;
+      if (isFinite(t1) && t1 > 0) {
+        const value = deuxChiffres(((B.taux?.value ?? 0.03) * (Math.abs(B.x0) || 1)) / t1);
+        return fin({ value, min: 0, max: rond(4 * value), step: rond(value / 100), pct: value < 1 && value * 4 <= 1, sur,
+          label: B.taux?.label ?? labelTaux(B, cible) });
+      }
+    }
     if (R.s > 0 && B.taux) return fin({ min: 0, step: 0.001, pct: true, ...B.taux, label: B.taux.label ?? labelTaux(B, cible), sur });
     // − b M C dans dC/dt : l'effet d'une autre grandeur, qui annule la croissance quand elle atteint son niveau de référence
     const autres = R.X.filter((x) => x !== B.id);
@@ -193,6 +216,13 @@ export function calibrate(ctx) {
     return fin({ value: 1, min: 0, max: 2, step: 0.01,
       label: `${R.s < 0 ? "Prélèvement" : "Apport"} par unité de ${nomDe(source)} (${cible})` });
   }
+  // X/v, X une brique qui a un rapport propre (le coefficient de capital K/v) : dans toute autre équation que la sienne
+  if ((R?.r === "plafond" || R?.r === "echelle" || R?.r === "rapport") && R.X !== B.id && noeuds[R.X]?.rapport)
+    return fin({ ...noeuds[R.X].rapport });
+  if (R?.r === "rapport") {
+    const value = deuxChiffres(ref(R.X) / (Math.abs(B.x0) || 1));
+    return fin({ value, min: 0, max: rond(4 * value), step: rond(value / 100), label: `Rapport ${nomDe(R.X)} / ${cible}` });
+  }
   if (R?.r === "plafond") {
     const X = noeuds[R.X], value = deuxChiffres((PLAFOND[X?.kind] ?? 1) * ref(R.X));
     const max = rond(5 * value), min = deuxChiffres(value / 5);
@@ -202,10 +232,11 @@ export function calibrate(ctx) {
         : R.X === B.id ? `Capacité du milieu (${nomDe(R.X)})` : `Seuil de ${nomDe(R.X)} (${cible})` });
   }
   if (R?.r === "part") {
-    const value = deuxChiffres((MARGE_PART * ref(R.X)) / R.Y.reduce((a, y) => a * ref(y), 1));
+    // une variable intermédiaire (le prix p dans k A R p^σ) vaut 1 au départ : elle ne change pas la part
+    const value = deuxChiffres((MARGE_PART * ref(R.X ?? B.id)) / R.Y.filter((y) => noeuds[y]?.kind !== "aux").reduce((a, y) => a * ref(y), 1));
     const stock = R.Y.find((y) => noeuds[y]?.kind === "stock");
     const label = stock ? `Part du stock extractible chaque année (${nomDe(stock)})`
-      : `Plafond de ${nomDe(R.X)} (en part de ${R.Y.map(nomDe).join(" × ")})`;
+      : `Plafond de ${nomDe(R.X ?? B.id)} (en part de ${R.Y.map(nomDe).join(" × ")})`;
     const max = rond(4 * value);
     return fin({ value, min: 0, max, step: rond(max / 400), pct: !!stock && value < 1, label });
   }
@@ -292,6 +323,9 @@ function freinage({ e, pid, B, val }, ref) {
 export function plage(c) {
   let { value, min, max } = c;
   if (!isFinite(value)) value = 1;
+  // un taux ou une part s'affiche en % et ne dépasse pas 100 % ; au-delà, ce n'en est pas un
+  if (c.pct && Math.abs(value) >= 1) c = { ...c, pct: false };
+  if (c.pct && isFinite(max) && max > 1) max = 1;
   if (!isFinite(min) || min > value) min = value >= 0 ? 0 : -rond(4 * -value);
   if (!isFinite(max) || max <= value) max = rond(Math.max(4 * Math.abs(value), min + 1e-9));
   if (max <= min) max = min + 1;

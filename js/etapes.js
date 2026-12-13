@@ -45,6 +45,17 @@ const GESTES = [
     fleche(m, P.id, "C");
     eq(m, "C", "r C (1 - P)");
   },
+  // 8. prix : p = R_0/R, la demande ralentit quand le prix monte
+  (m) => { addNode(m, "p"); fleche(m, "R", "p"); eq(m, "p", "R_0/R"); fleche(m, "p", "C"); eq(m, "C", "r C (1 - P) - e (p - 1) C"); },
+  // 9. capital : l'épargne l'accumule ; on produit avec, dans la limite de la ressource (plus de taux r donné)
+  (m) => {
+    addNode(m, "K"); fleche(m, "C", "K"); fleche(m, "K", "K"); eq(m, "K", "s C - d K");
+    fleche(m, "K", "C"); eq(m, "C", "(min(K/v, k A R) - C)/T - e (p - 1) C");
+  },
+  // 10. coût d'extraction : c_R = c_0 R_0/R, l'épargne porte sur la production nette
+  (m) => { addNode(m, "c_R"); fleche(m, "R", "c_R"); eq(m, "c_R", "c_0 R_0/R"); fleche(m, "c_R", "K"); eq(m, "K", "s C/(1 + c_R) - d K"); },
+  // 11. substitution : la ressource par unité produite baisse quand le prix monte
+  (m) => { fleche(m, "p", "R"); eq(m, "R", "-C/(A p^sigma)"); eq(m, "C", "(min(K/v, k A R p^sigma) - C)/T - e (p - 1) C"); },
 ];
 
 /** Le modèle au début de l'étape k (0 = première), ou à sa fin si solution. */

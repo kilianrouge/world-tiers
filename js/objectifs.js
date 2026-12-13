@@ -2,6 +2,8 @@
 // L'élève voit l'étape et, selon les aides choisies par l'enseignant, la silhouette visée et un indice.
 // Modèle visé (Hubbert de base) :
 //   dC/dt = r C (1 - C/(k A R)),  dR/dt = -C/A + régénération,  dA/dt = a A.
+// Puis les briques économiques : prix p = R_0/R, capital dK/dt = s C - d K (production min(K/v, k A R)),
+// coût d'extraction c_R = c_0 R_0/R (l'épargne porte sur s C/(1 + c_R)), substitution (-C/(A p^σ)).
 
 import { simulate, setEquation, utilise } from "./model.js";
 
@@ -29,11 +31,27 @@ function lire(m, res) {
   };
   // une grandeur figure-t-elle dans sa propre équation (croissance, régénération) ?
   const boucle = (lib) => !!node(lib) && agitSur(lib, lib);
-  return { m, t: res.t, C, R, A, ip, tp: res.t[ip], Cmax: C ? C[ip] : 0, pic, agitSur, boucle, node };
+  return { m, res, t: res.t, C, R, A, p: serie("p"), K: serie("K"), ip, tp: res.t[ip], Cmax: C ? C[ip] : 0, pic, agitSur, boucle, node };
 }
 
 const fin = (x) => x[x.length - 1];
 const stable = (x, tol = 0.05) => Math.abs(fin(x) - x[i(150)]) <= tol * Math.abs(fin(x));
+
+/** Le même modèle où la variable intermédiaire lib reste à sa valeur de départ (un prix, un coût qui ne bougent pas). */
+function fige(m, res, lib) {
+  const c = JSON.parse(JSON.stringify(m));
+  const n = c.nodes.find((x) => x.lib === lib);
+  if (!n) return null;
+  setEquation(c, n, String(Number(res.series[n.id][0].toPrecision(12))));
+  return lire(c, simulate(c));
+}
+/** Le même modèle avec un capital qui ne bouge plus. */
+function capitalFige(m) {
+  const c = JSON.parse(JSON.stringify(m));
+  const K = c.nodes.find((x) => x.lib === "K");
+  if (K) setEquation(c, K, "0");
+  return lire(c, simulate(c));
+}
 
 /** Le pic de C sans progrès technique (même modèle, A constante). */
 function sansProgres(m) {
@@ -136,7 +154,7 @@ export const MISSIONS = [
     detail: "Une variable intermédiaire rapporte la consommation à ce que le stock permet d'extraire ; l'équation de la consommation l'utilise.",
     indice: "Le + propose « Ou créer une variable intermédiaire… ». Tracez vers elle des flèches depuis C et R, puis une flèche d'elle vers C.",
     forme: "pression",
-    ensuite: "Parcours terminé. En mode libre, vous pouvez créer vos propres briques.",
+    ensuite: "Et si la rareté passait par un prix ?",
     test: ({ m, C, R, node }) => {
       const c = node("C"), r = node("R");
       if (!C || !R || !c || !r) return false;
@@ -147,6 +165,65 @@ export const MISSIONS = [
         return utilise(m, x, id) || m.nodes.some((y) => y.kind === "aux" && utilise(m, x, y.id) && depend(y, id, vus));
       };
       return m.nodes.some((p) => p.kind === "aux" && utilise(m, c, p.id) && depend(p, r.id) && depend(p, c.id));
+    },
+  },
+  {
+    id: "prix",
+    titre: "Faire monter le prix",
+    detail: "Le prix de la ressource monte quand elle se raréfie, et la demande ralentit : la ressource dure plus longtemps.",
+    indice: "Ajoutez le prix p, une flèche de R vers p (p = R₀/R), puis une flèche de p vers C : la croissance de C baisse quand le prix monte, par exemple − e (p − 1) C.",
+    forme: "prix",
+    ensuite: "Mais d'où vient la croissance ? Jusqu'ici, son taux r est donné d'avance.",
+    test: (x) => {
+      const { p, R, agitSur } = x;
+      if (!p || !R || !agitSur("R", "p") || !agitSur("p", "C") || !(fin(p) > 2 * p[0])) return false;
+      const sans = fige(x.m, x.res, "p");
+      return fin(R) > 1.5 * fin(sans.R) + 0.01 * R[0];
+    },
+  },
+  {
+    id: "capital",
+    titre: "Produire avec du capital",
+    detail: "La croissance ne tombe plus du ciel : on épargne une part de la production pour accumuler du capital, et on produit avec ce capital, tant que la ressource le permet.",
+    indice: "Ajoutez le capital K : flèche de C vers K, boucle sur K (dK/dt = s C − d K), puis flèche de K vers C. La production rejoint min(K/v, k A R) : le plus contraignant du capital et de la ressource.",
+    forme: "capital",
+    ensuite: "Et si extraire coûtait de plus en plus cher ?",
+    test: (x) => {
+      const { C, K, agitSur, Cmax } = x;
+      if (!C || !K || !agitSur("C", "K") || !agitSur("K", "C") || !(Cmax > 3 * C[0])) return false;
+      return capitalFige(x.m).Cmax < 1.5 * C[0]; // sans capital qui s'accumule, plus de croissance
+    },
+  },
+  {
+    id: "cout",
+    titre: "Faire payer l'extraction",
+    detail: "Plus le stock baisse, plus une part de la production sert à extraire : l'investissement ralentit, la ressource s'épuise moins vite et la chute est plus douce.",
+    indice: "Ajoutez le coût d'extraction c_R, avec une flèche de R vers c_R (c_R = c₀ R₀/R), puis une flèche de c_R vers K : on n'épargne plus que sur la production nette, s C/(1 + c_R).",
+    forme: "cout",
+    ensuite: "Et si l'on remplaçait la ressource quand elle devient chère ?",
+    test: (x) => {
+      const { R, C, node, agitSur } = x;
+      if (!R || !C || !node("c_R") || !agitSur("R", "c_R") || !(agitSur("c_R", "K") || agitSur("c_R", "C"))) return false;
+      const sans = fige(x.m, x.res, "c_R");
+      return fin(R) > 1.3 * fin(sans.R) + 0.01 * R[0] || fin(C) > 1.5 * fin(sans.C);
+    },
+  },
+  {
+    id: "substitution",
+    titre: "Substituer à la ressource",
+    detail: "Quand le prix monte, on remplace la ressource par du capital ou du travail : chaque unité produite en demande moins, et l'économie va plus loin.",
+    indice: "Tracez une flèche de p vers R : dR/dt = −C/(A p^σ). Pour produire davantage avec la même ressource, faites aussi apparaître p^σ dans la limite de production : k A R p^σ.",
+    forme: "substitution",
+    ensuite: "Parcours terminé. En mode libre, vous pouvez créer vos propres briques.",
+    test: ({ R, C, A, t, agitSur }) => {
+      if (!R || !C || !agitSur("p", "R")) return false;
+      // la ressource utilisée par unité produite (A compris), au départ et à la fin
+      const intensite = (j) => {
+        const dR = (R[j - 1] - R[j + 1]) / (t[j + 1] - t[j - 1]);
+        return (dR * (A ? A[j] : 1)) / Math.max(C[j], 1e-9);
+      };
+      const n = R.length - 2, i0 = intensite(1);
+      return i0 > 0 && C[n] > 0.05 * C[0] && intensite(n) < 0.6 * i0;
     },
   },
 ];
@@ -168,6 +245,10 @@ export const FORMES = {
   plateau: { y: (x) => Math.min(1, 0.62 * (1 - Math.exp(-9 * x)) + 0.38 * bosse(x, 0.22, 0.1) + (x > 0.22 ? 0.0 : 0)) },
   progres: { y: (x) => bosse(x, 0.5, 0.17), fantome: (x) => 0.45 * bosse(x, 0.3, 0.12) },
   pression: { y: (x) => 0.04 + 0.86 * (1 - Math.exp(-7 * x)) },
+  prix: { y: (x) => 0.04 + 0.8 * bosse(x, 0.62, 0.22), fantome: (x) => 0.04 + 0.92 * bosse(x, 0.55, 0.15) },
+  capital: { y: (x) => 0.04 + 0.9 * (x < 0.55 ? Math.exp(-(((x - 0.55) / 0.2) ** 2)) : Math.exp(-(((x - 0.55) / 0.09) ** 2))) },
+  cout: { y: (x) => 0.04 + 0.85 * (x < 0.62 ? bosse(x, 0.62, 0.22) : 0.35 + 0.65 * bosse(x, 0.62, 0.15)), fantome: (x) => 0.04 + 0.9 * bosse(x, 0.52, 0.1) },
+  substitution: { y: (x) => 0.04 + 0.9 * x ** 1.6, fantome: (x) => 0.04 + 0.5 * bosse(x, 0.55, 0.12) },
 };
 
 export function silhouette(nom) {

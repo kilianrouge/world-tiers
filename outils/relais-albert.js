@@ -70,7 +70,8 @@ function consigne(q) {
     "(au plus 8 mots, suivie entre parenthèses du nom en minuscules de la brique concernée),",
     "une valeur par défaut qui donne une dynamique lisible avec les valeurs initiales indiquées,",
     "et une plage de curseur [min ; max] qui contient la valeur.",
-    "pct vaut true si c'est un taux annuel ou une part (affiché en %).",
+    "pct vaut true si c'est un taux annuel ou une part (affiché en %) ; value, min et max restent alors en fraction",
+    "(0.03 pour 3 %, jamais 3), et max ne dépasse pas 1.",
     'Réponds uniquement par un objet JSON : {"label": "...", "value": 0, "min": 0, "max": 0, "pct": false}',
   ].filter(Boolean).join("\n");
 }

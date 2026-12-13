@@ -72,15 +72,55 @@ export function initialModel() {
   return m;
 }
 
+/**
+ * Enlever la flèche A → B retire de l'équation de B les termes additifs qui nomment A (« - C » dans
+ * dR/dt = g R (1 - R/R_max) - C). Si tous les termes nomment A, l'équation reste telle quelle (l'élève la reprend).
+ * Renvoie les termes retirés (texte), ou [].
+ */
 export function removeLink(m, id) {
+  const L = getLink(m, id);
   m.links = m.links.filter((x) => x.id !== id);
+  const retires = L ? retirerTermes(m, L.from, L.to) : [];
   syncParams(m);
+  return retires;
+}
+
+/** Coupe une équation tapée en termes additifs, au premier niveau : « a - b (c - d) + e » → ["a", "- b (c - d)", "+ e"]. */
+export function decouperTermes(texte) {
+  const out = [];
+  let prof = 0, debut = 0, avant = "";
+  for (let i = 0; i < texte.length; i++) {
+    const c = texte[i];
+    if (c === "(" || c === "[" || c === "{") prof++;
+    else if (c === ")" || c === "]" || c === "}") prof--;
+    else if ((c === "+" || c === "-") && prof === 0 && /[\p{L}\d_)\]}.]/u.test(avant)
+      && !/\d[eE]$/.test(texte.slice(Math.max(0, i - 2), i))) {
+      out.push(texte.slice(debut, i).trim());
+      debut = i;
+    }
+    if (c !== " ") avant = c;
+  }
+  out.push(texte.slice(debut).trim());
+  return out.filter(Boolean);
+}
+
+function retirerTermes(m, from, to) {
+  const A = getNode(m, from), B = getNode(m, to);
+  if (!A || !B || !B.expr || /\\[A-Za-z]|[{}]/.test(B.expr)) return [];
+  const noms = [...new Set([...nomsDe(A.tex, m.params[A.params.init ?? A.params.base]?.tex), `d${plainName(A.tex)}/dt`])];
+  const nomme = (t) => noms.some((w) => new RegExp(`(^|[^\\p{L}\\d_])${w.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}(?![\\p{L}\\d_])`, "u").test(t));
+  const termes = decouperTermes(B.expr);
+  const gardes = termes.filter((t) => !nomme(t)), retires = termes.filter(nomme);
+  if (!retires.length || !gardes.length) return [];
+  B.expr = gardes.join(" ").replace(/^\+\s*/, "");
+  return retires;
 }
 
 /** Supprime une brique et toutes les flèches qui la touchent. */
 export function removeNode(m, id) {
   const n = getNode(m, id);
   if (!n) return;
+  for (const L of m.links.filter((x) => x.from === id && x.to !== id)) retirerTermes(m, L.from, L.to);
   m.links = m.links.filter((L) => L.from !== id && L.to !== id);
   for (const pid of Object.values(n.params)) delete m.params[pid];
   m.nodes = m.nodes.filter((x) => x.id !== id);
@@ -148,7 +188,7 @@ const nomsDe = (tex, t0) => [tex, t0].filter(Boolean).flatMap((t) => [plainName(
 export function reserves(m) {
   const out = new Set();
   for (const n of m.nodes) nomsDe(n.tex, m.params[n.params.init ?? n.params.base]?.tex).forEach((x) => out.add(x));
-  for (const L of Object.values(LIB)) nomsDe(L.tex, (L.init ?? L.base)?.tex).forEach((x) => out.add(x));
+  for (const L of Object.values(LIB)) if (!L.libre) nomsDe(L.tex, (L.init ?? L.base)?.tex).forEach((x) => out.add(x));
   return out;
 }
 
@@ -157,7 +197,7 @@ function pasRelie(m, n) {
   return (w) => {
     const B = m.nodes.find((x) => nomsDe(x.tex, m.params[x.params.init ?? x.params.base]?.tex).includes(w));
     if (!B) {
-      const L = Object.values(LIB).find((x) => nomsDe(x.tex, (x.init ?? x.base)?.tex).includes(w));
+      const L = Object.values(LIB).find((x) => !x.libre && nomsDe(x.tex, (x.init ?? x.base)?.tex).includes(w));
       return L ? `« ${w} » (${L.nom.toLowerCase()}) n'est pas dans le schéma.` : `« ${w} » : nom inconnu.`;
     }
     if (B.id === n.id) return estEtat(n)
@@ -210,7 +250,7 @@ export function syncParams(m, nFirst = null) {
   const noeuds = {};
   for (const n of m.nodes) {
     const lib = n.lib && LIB[n.lib], ref = lib && (lib.ref ?? (lib.init ?? lib.base)?.value);
-    noeuds[n.id] = { nom: n.nom, kind: n.kind, x0: estEtat(n) ? valeurInitiale(m, n) : null, ref };
+    noeuds[n.id] = { nom: n.nom, kind: n.kind, x0: estEtat(n) ? valeurInitiale(m, n) : null, ref, rapport: lib?.rapport };
   }
   const nodes = [...m.nodes];
   if (nFirst) nodes.sort((a, b) => (b === nFirst) - (a === nFirst));
@@ -220,7 +260,7 @@ export function syncParams(m, nFirst = null) {
     const get = (p, sous = {}) => (r) => r.der ? 0 : r.pid === pid ? p : r.pid ? m.params[r.pid]?.value ?? 1
       : r.id in sous ? sous[r.id] : estEtat(getNode(m, r.id)) ? valeurInitiale(m, getNode(m, r.id)) : 1;
     const c = calibrate({ e, pid, noeuds, val: (x, sous) => { const fn = toFn(x); return (p) => fn(get(p, sous)); },
-      B: { id: B.id, nom: B.nom, kind: B.kind, x0: noeuds[B.id].x0, taux: B.lib && LIB[B.lib]?.taux, perte: B.lib && LIB[B.lib]?.perte } });
+      B: { id: B.id, nom: B.nom, kind: B.kind, x0: noeuds[B.id].x0, ...(B.lib ? { taux: LIB[B.lib].taux, perte: LIB[B.lib].perte, apport: LIB[B.lib].apport, coef: LIB[B.lib].coef } : {}) } });
     poser(pid, s.tex, c);
   };
   for (const B of nodes) {

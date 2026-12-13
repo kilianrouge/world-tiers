@@ -16,6 +16,9 @@ test("adresse du relais : https, ou http en local seulement", () => {
 test("réponse d'Albert : vérifiée et rangée", () => {
   assert.deepEqual(valider({ label: "coefficient d'encombrement (consommation)", value: 0.001, min: 0, max: 0.01, pct: false }),
     { label: "Coefficient d'encombrement (consommation)", value: 0.001, min: 0, max: 0.01, step: 0.000025, pct: false });
+  const t = valider({ label: "taux de croissance (consommation)", value: 3, min: 0, max: 10, pct: true });
+  assert.deepEqual([t.value, t.max, t.pct], [0.03, 0.1, true], "un taux donné en pourcent est ramené en part");
+  assert.equal(valider({ label: "part extraite (ressource)", value: 0.5, min: 0, max: 5, pct: true }).max, 1, "pas plus de 100 %");
   assert.equal(valider({ label: "", value: 1 }), null);
   assert.equal(valider({ label: "x", value: "beaucoup" }), null);
   const r = valider({ label: "<b>Taux</b>", value: 5, min: 10, max: 2 });

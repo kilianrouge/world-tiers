@@ -80,3 +80,27 @@ test("C/kR se lit comme à la main : C/(k R) ; un espace sépare", () => {
   assert.deepEqual(lire("r C (1 - C/k R)", "k")[0], "Niveau de saturation (consommation)", "un espace sépare : (C/k) R");
 });
 
+
+test("plage : un pourcentage ne dépasse pas 100 %", async () => {
+  const { plage } = await import("../js/calibrage.js");
+  assert.equal(plage({ value: 0.5, min: 0, max: 2, step: 0.01, pct: true }).max, 1);
+  assert.equal(plage({ value: 3, min: 0, max: 10, step: 0.1, pct: true }).pct, false, "au-delà de 100 %, un nombre");
+});
+
+test("briques économiques : épargne, dépréciation, coefficient de capital, part, coût, élasticité", async () => {
+  const { modeleEtape } = await import("../js/etapes.js");
+  const m = modeleEtape(11, true);
+  const P = (pid) => [m.params[pid].label, m.params[pid].value];
+  assert.deepEqual(P("p:s"), ["Taux d'épargne (capital)", 0.3]);
+  assert.deepEqual(P("p:d"), ["Taux de dépréciation (capital)", 0.05]);
+  assert.deepEqual(P("p:v"), ["Coefficient de capital (années de production)", 3], "K/v dans min(K/v, k A R)");
+  assert.deepEqual(P("p:k"), ["Part du stock extractible chaque année (ressource)", 0.05], "k A R p^σ : le prix ne change pas la part");
+  assert.deepEqual(P("p:e"), ["Effet de prix sur consommation", 0.003], "la croissance s'annule quand le prix décuple");
+  assert.deepEqual(P("p:c_0"), ["Coût d'extraction initial (part)", 0.1]);
+  assert.equal(m.params["p:sigma"].value, 1);
+  assert.equal(lire("g C R", "g")[1], 0.00003, "g C R : 3 % de C au départ");
+});
+
+test("K et p restent des noms de paramètre tant que le capital et le prix ne sont pas dans le schéma", () => {
+  assert.deepEqual(lire("r C", "K", "g R (1 - R/K) - C"), ["Capacité du milieu (ressource)", 1000]);
+});

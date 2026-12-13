@@ -330,9 +330,12 @@ function onLink(spec) {
 function deleteSelection() {
   if (!S.sel) return;
   snapshot();
-  if (S.sel.type === "node") removeNode(S.m, S.sel.id); else removeLink(S.m, S.sel.id);
+  let retires = [];
+  const L = S.sel.type === "link" ? getLink(S.m, S.sel.id) : null;
+  if (S.sel.type === "node") removeNode(S.m, S.sel.id); else retires = removeLink(S.m, S.sel.id);
   S.sel = null;
   refresh();
+  if (retires.length && L) toast(`Retiré de l'équation de ${getNode(S.m, L.to)?.nom.toLowerCase() ?? "la brique"} : ${retires.join(" ")}`, 4000);
 }
 
 function insets() {

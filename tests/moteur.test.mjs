@@ -2,7 +2,7 @@
 // Valeurs de référence : app_simulation/prototype/sequence.py, C et R à t = 50, 100, 200.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { simulate, equations, addNode, addLink, initialModel, systemTex, getNode, removeNode,
+import { simulate, equations, addNode, addLink, removeLink, initialModel, systemTex, getNode, removeNode,
   setEquation, parseNode, nodeVocabulary, polarites, migrer } from "../js/model.js";
 import { previewTex, fillHole } from "../js/expr.js";
 
@@ -226,12 +226,13 @@ test("retirer r R de l'équation de R retire ses paramètres", () => {
   check(m, REF.s3, "après retrait");
 });
 
-test("supprimer R retire ses flèches ; l'équation de C qui la citait devient incorrecte", () => {
+test("supprimer R retire ses flèches et, dans l'équation de C, les termes qui la citaient", () => {
   const m = scenario(5);
   removeNode(m, "R");
   assert.deepEqual(m.links.map((L) => [L.from, L.to]), [["C", "C"]], "la boucle de C reste");
-  assert.equal(err(m, "C"), "« R » (ressource) n'est pas dans le schéma.");
-  assert.ok(simulate(m).bad.includes("C"));
+  assert.ok(!/R/.test(getNode(m, "C").expr), getNode(m, "C").expr);
+  assert.equal(err(m, "C"), undefined);
+  assert.ok(!simulate(m).bad.includes("C"));
 });
 
 test("brique libre : paramètres calibrés d'après leur place", () => {
@@ -337,4 +338,23 @@ test("saisie en LaTeX : \\dfrac, \\left(, \\cdot, R_{max}, \\eta… donnent la m
   }
   eq(m, "C", "\\frac{C}{R");
   assert.equal(err(m, "C"), "Accolade non fermée.");
+});
+
+test("enlever une flèche retire de l'équation les termes qui nommaient sa source", async () => {
+  const { decouperTermes } = await import("../js/model.js");
+  assert.deepEqual(decouperTermes("g R (1 - R/R_max) - C"), ["g R (1 - R/R_max)", "- C"]);
+  assert.deepEqual(decouperTermes("-C/A + 2e-3 R"), ["-C/A", "+ 2e-3 R"]);
+  const m = initialModel();
+  addNode(m, "R");
+  for (const [a, b] of [["C", "R"], ["R", "R"]]) addLink(m, { from: a, to: b });
+  eq(m, "R", "g R (1 - R/R_max) - C");
+  const L = m.links.find((x) => x.from === "C" && x.to === "R");
+  assert.deepEqual(removeLink(m, L.id), ["- C"]);
+  assert.equal(getNode(m, "R").expr, "g R (1 - R/R_max)");
+  // un seul terme, qui nomme la source : l'équation reste, l'élève la reprend
+  const m2 = initialModel();
+  addLink(m2, { from: "C", to: "C" });
+  eq(m2, "C", "r C");
+  assert.deepEqual(removeLink(m2, m2.links[0].id), []);
+  assert.equal(getNode(m2, "C").expr, "r C");
 });
