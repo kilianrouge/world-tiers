@@ -17,10 +17,23 @@ En bas à gauche, l'icône des curseurs (P) affiche ou masque tous les paramètr
 
 Il n'y a pas de brique « paramètre » : les paramètres naissent des équations (voir plus bas).
 
-L'enseignant règle la séance sur la page **enseignant** (`admin.html`, <https://kilianrouge.github.io/world-tiers/admin.html>) :
-mode (guidé, libre ou au choix), étape de départ, aides actives. La page fabrique le lien à donner aux élèves ;
-sans serveur, le réglage voyage dans ce lien (`?mode=guide&etape=3&aides=silhouette,couleurs,…`),
+La page **enseignant** (`admin.html`, <https://kilianrouge.github.io/world-tiers/admin.html>) sert d'abord à voir
+le travail de la classe. On y ouvre une **salle** ; les élèves la rejoignent par son lien (`?salle=CODE`) avec un pseudo.
+Au centre, une carte par élève (en ligne ou non, étape, briques) ; un clic ouvre son modèle en grand, mis à jour
+en direct, pour le projeter (bouton plein écran).
+
+Le menu latéral (bouton en haut à gauche, s'ouvre et se ferme) règle la séance, en direct pour toute la salle :
+
+- **Parcours** : masquer ou remettre une étape ; **imposer** une étape à tous ; **rendre la main** ramène chaque
+  élève à l'étape où il en était ;
+- **mode** (guidé, libre ou au choix), **aides** (tableau ci-dessous), **Albert** (adresse du relais).
+
+Sans salle, les réglages voyagent dans le lien élève (`?mode=guide&etape=3&aides=…&sans=pression`),
 et un modèle partagé par un élève garde les mêmes réglages.
+
+La salle est un Cloudflare Worker avec un objet durable par salle (`serveur/salle.js`, WebSocket) :
+la clé d'enseignant n'est donnée qu'à la création et reste dans le navigateur de l'enseignant ;
+une salle sans activité pendant 30 jours est effacée avec les modèles. Mise en ligne : `cd serveur && npx wrangler deploy`.
 
 | Aide | Par défaut | Effet |
 |---|---|---|
@@ -70,6 +83,7 @@ npm test
 | `js/objectifs.js` | étapes du parcours guidé, leurs critères et silhouettes |
 | `js/aides.js` | aides réglables et lien élève |
 | `admin.html`, `js/admin.js` | page enseignant |
+| `js/salle.js`, `serveur/salle.js` | salle de classe : client et serveur (Cloudflare) |
 
 ## Publier sur GitHub Pages
 

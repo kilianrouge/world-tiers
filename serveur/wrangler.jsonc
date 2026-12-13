@@ -1,0 +1,13 @@
+// Serveur de salle de World⅓ (voir salle.js).
+//   npx wrangler dev      essai local (http://127.0.0.1:8787)
+//   npx wrangler deploy   mise en ligne : https://world-tiers-salle.<sous-domaine>.workers.dev
+{
+  "name": "world-tiers-salle",
+  "main": "salle.js",
+  "compatibility_date": "2026-12-01",
+  "durable_objects": {
+    "bindings": [{ "name": "SALLE", "class_name": "Salle" }]
+  },
+  // objets durables à stockage SQLite : disponibles dans l'offre gratuite
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Salle"] }]
+}

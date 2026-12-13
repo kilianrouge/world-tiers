@@ -21,6 +21,9 @@ const P = {
   stock: '<rect x="3.5" y="6.5" width="17" height="11" rx="3"/>',
   var: '<circle cx="12" cy="12" r="7.5"/>',
   aux: '<rect x="3" y="8.5" width="18" height="7" rx="3.5" stroke-dasharray="3 2.2"/>',
+  panneau: '<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M9.5 4.5v15"/>',
+  ecran: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
+  retour: '<path d="M15 5l-7 7 7 7"/>',
 };
 
 export const icone = (nom, cls = "") =>

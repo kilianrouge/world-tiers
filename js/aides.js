@@ -22,8 +22,8 @@ export function lireAides(search) {
   return Object.fromEntries(AIDES.map((a) => [a.id, actives ? actives.has(a.id) : a.defaut]));
 }
 
-/** Le lien élève : mode imposé (ou au choix), étape de départ, aides actives, relais Albert. */
-export function lienEleve(base, { mode = null, etape = 1, aides = {}, albert = "" } = {}) {
+/** Le lien élève sans salle : mode imposé (ou au choix), étape de départ, aides actives, relais Albert, étapes masquées. */
+export function lienEleve(base, { mode = null, etape = 1, aides = {}, albert = "", masquees = [] } = {}) {
   const p = new URLSearchParams();
   if (MODES[mode]) p.set("mode", mode);
   if (mode !== "libre" && etape > 1) p.set("etape", String(etape));
@@ -31,6 +31,7 @@ export function lienEleve(base, { mode = null, etape = 1, aides = {}, albert = "
   // les aides par défaut n'ont pas besoin d'être écrites
   if (AIDES.some((a) => (aides[a.id] ?? a.defaut) !== a.defaut)) p.set("aides", actives.join(","));
   if (albert) p.set("albert", albert);
+  if (masquees.length) p.set("sans", masquees.join(","));
   const s = p.toString().replace(/%2C/g, ",");
   return s ? `${base}?${s}` : base;
 }

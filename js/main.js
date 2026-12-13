@@ -6,6 +6,7 @@ import { simulate, addNode, addLink, getNode, getLink, removeNode, removeLink, e
   reserves, estEtat, utilise, migrer, paramsDe, valeurInitiale } from "./model.js";
 import { plage } from "./calibrage.js";
 import { lireRelais, question, demander } from "./albert.js";
+import { codeDe, serveurDe, connecter, urlWs } from "./salle.js";
 import { NOMS_FONCTIONS, surligner, toTex } from "./expr.js";
 import { MISSIONS, evaluer, silhouette } from "./objectifs.js";
 import { lireAides } from "./aides.js";
@@ -21,21 +22,31 @@ const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const mobile = () => matchMedia("(max-width: 860px)").matches;
 
-// Le mode peut être imposé par l'enseignant dans le lien : ?mode=guide ou ?mode=libre.
-const modeImpose = ["guide", "libre"].includes(new URLSearchParams(location.search).get("mode"))
-  ? new URLSearchParams(location.search).get("mode") : null;
+const URLQ = new URLSearchParams(location.search);
+// Projection (page enseignant) : le modèle d'un élève, reçu par message, jamais enregistré ici.
+const PROJECTION = URLQ.has("projection");
 
-// Les aides actives, réglées par l'enseignant dans le lien (page admin.html) : ?aides=signes,couleurs,…
-const AIDE = lireAides(location.search);
+// Réglages de l'enseignant. Dans le lien (page admin.html, sans salle) : ?mode=guide, ?aides=…, ?albert=…, ?sans=…
+// Dans une salle (?salle=CODE), ils arrivent du serveur et changent en direct.
+const LIEN = {
+  mode: ["guide", "libre"].includes(URLQ.get("mode")) ? URLQ.get("mode") : null,
+  aides: lireAides(location.search),
+  relais: lireRelais(location.search),
+  masquees: (URLQ.get("sans") ?? "").split(",").filter(Boolean),
+};
+let modeImpose = PROJECTION ? "libre" : LIEN.mode;
+const AIDE = { ...LIEN.aides };
 // sans l'aide « explications », le message dit ce qui ne va pas, pas quelle flèche tracer
 const message = (err) => (err && !AIDE.explications ? err.replace(/ : tracez .*$/, ".") : err);
 const couleur = (x) => (AIDE.couleurs ? enCouleur(x) : x.tex);
-// le relais Albert, s'il est réglé dans le lien (page enseignant) : consulté pour les paramètres incertains
-const RELAIS = lireRelais(location.search);
+// le relais Albert, s'il est réglé (lien ou salle) : consulté pour les paramètres incertains
+let RELAIS = PROJECTION ? null : LIEN.relais;
 
 const S = {
   m: null, sel: null, res: null, ghost: null, err: null, hist: [], fut: [],
   tool: "select", params: false,
+  // la salle : étapes masquées et étape imposée par l'enseignant
+  salle: { masquees: new Set(LIEN.masquees), imposee: null },
   mode: modeImpose ?? (localStorage.getItem(KEY_MODE) === "libre" ? "libre" : "guide"),
 };
 
@@ -82,7 +93,11 @@ function load() {
   } catch { /* stockage indisponible */ }
   return initialModel();
 }
-const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S.m)); } catch { /* rien */ } };
+const save = () => {
+  if (PROJECTION) return;
+  try { localStorage.setItem(KEY, JSON.stringify(S.m)); } catch { /* rien */ }
+  envoyerModele();
+};
 const snapshot = () => {
   S.hist.push(JSON.stringify(S.m));
   if (S.hist.length > 80) S.hist.shift();
@@ -112,11 +127,35 @@ function chargerParcours() {
   p.n = Math.min(Math.max(0, p.n), MISSIONS.length - 1);
   return p;
 }
-const sauverParcours = () => { try { localStorage.setItem(KEY_PARCOURS, JSON.stringify(S.parcours)); } catch { /* rien */ } };
+const sauverParcours = () => {
+  if (PROJECTION) return;
+  try { localStorage.setItem(KEY_PARCOURS, JSON.stringify(S.parcours)); } catch { /* rien */ }
+  envoyerModele();
+};
+
+// Les étapes visibles (l'enseignant peut en masquer), et l'étape imposée à toute la salle.
+const visibles = () => MISSIONS.map((_, i) => i).filter((i) => !S.salle.masquees.has(MISSIONS[i].id));
+const imposee = () => { const i = MISSIONS.findIndex((M) => M.id === S.salle.imposee); return i < 0 ? null : i; };
+// Place l'élève sur l'étape imposée (en gardant la sienne pour la lui rendre), ou sur une étape visible.
+function calerParcours() {
+  const P = S.parcours;
+  if (!P) return;
+  const imp = imposee();
+  if (imp !== null) {
+    if (P.avant == null) P.avant = P.n;
+    P.n = imp;
+  } else {
+    if (P.avant != null) { P.n = P.avant; delete P.avant; }
+    const v = visibles();
+    if (v.length && !v.includes(P.n)) P.n = v.find((i) => i > P.n) ?? v.at(-1);
+  }
+  sauverParcours();
+}
+const parcoursVisible = () => !!S.parcours && (S.mode === "guide" || imposee() !== null);
 
 let reussite = false, indiceVu = null;
 function verifierMission() {
-  if (S.mode !== "guide" || !S.parcours) return;
+  if (!parcoursVisible()) return;
   const P = S.parcours, M = MISSIONS[P.n];
   if (evaluer(S.m, S.res, P.n) && !P.faits.includes(M.id)) { P.faits.push(M.id); reussite = true; sauverParcours(); }
   renderMission();
@@ -125,12 +164,13 @@ function verifierMission() {
 function renderMission() {
   const box = $("#mission");
   const P = S.parcours;
-  box.hidden = S.mode !== "guide" || !P;
+  box.hidden = !parcoursVisible();
   if (box.hidden) return;
   const M = MISSIONS[P.n], fait = P.faits.includes(M.id);
+  const v = visibles(), k = v.indexOf(P.n), impose = imposee() !== null, suivante = v.find((i) => i > P.n);
   box.classList.toggle("accomplie", fait);
   box.innerHTML = `<header class="mission-tete">
-      <span class="mission-num">Étape ${P.n + 1} / ${MISSIONS.length}</span>
+      <span class="mission-num">${k >= 0 ? `Étape ${k + 1} / ${v.length}` : "Étape"}${impose ? " · choisie par l'enseignant" : ""}</span>
       <button class="icone-btn" data-replier aria-label="${P.replie ? "Déplier" : "Replier"} l'étape">${icone(P.replie ? "deplier" : "replier")}</button>
     </header>
     ${P.replie ? "" : `<div class="mission-corps${AIDE.silhouette ? "" : " sans-silhouette"}">${AIDE.silhouette ? silhouette(M.forme) : ""}
@@ -139,16 +179,16 @@ function renderMission() {
         : `<button class="btn lien" data-indice>Indice</button>`) : ""}</div></div>
     <footer class="mission-pied">${fait
       ? `<span class="mission-ok">${icone("coche")}Étape franchie</span><p class="mission-ensuite">${esc(M.ensuite)}</p>
-         ${P.n < MISSIONS.length - 1 ? `<button class="btn principal" data-suivante>Étape suivante</button>`
+         ${impose ? "" : suivante !== undefined ? `<button class="btn principal" data-suivante>Étape suivante</button>`
            : `<button class="btn" data-recommencer>Reprendre le parcours au début</button>`}`
       : ""}
     </footer>`}`;
   if (reussite) { box.classList.remove("reussie"); void box.offsetWidth; box.classList.add("reussie"); reussite = false; }
   const aller = (k) => { P.n = k; sauverParcours(); verifierMission(); };
   $("[data-replier]", box).addEventListener("click", () => { P.replie = !P.replie; sauverParcours(); renderMission(); });
-  $("[data-suivante]", box)?.addEventListener("click", () => aller(P.n + 1));
+  $("[data-suivante]", box)?.addEventListener("click", () => aller(suivante));
   $("[data-indice]", box)?.addEventListener("click", () => { indiceVu = M.id; renderMission(); });
-  $("[data-recommencer]", box)?.addEventListener("click", () => { P.faits = []; aller(0); });
+  $("[data-recommencer]", box)?.addEventListener("click", () => { P.faits = []; aller(v[0] ?? 0); });
 }
 
 function refresh() {
@@ -193,7 +233,7 @@ function redo() {
 function setMode(mode) {
   if (modeImpose) mode = modeImpose;
   S.mode = mode;
-  if (!modeImpose) localStorage.setItem(KEY_MODE, mode);
+  if (!modeImpose && !PROJECTION) localStorage.setItem(KEY_MODE, mode);
   $$("#mode [data-mode]").forEach((b) => {
     b.setAttribute("aria-checked", b.dataset.mode === mode);
     b.disabled = !!modeImpose;
@@ -271,6 +311,103 @@ const cv = createCanvas($("#canvas"), {
   onAddAt: (p) => openAddDialog(p),
   insets,
 });
+
+// ---------- salle (?salle=CODE) ----------
+
+// L'élève rejoint la salle avec un pseudo ; son modèle et son étape partent vers l'enseignant à chaque
+// changement, et les réglages de l'enseignant (mode, aides, Albert, étapes) arrivent en direct.
+const SALLE = PROJECTION ? null : codeDe(location.search);
+const SERVEUR = serveurDe(location.search);
+const KEY_SALLE = `world-tiers:salle:${SALLE}`;
+let lienSalle = null, envoiTimer = null, etatSalle = "";
+const moi = () => { try { return JSON.parse(localStorage.getItem(KEY_SALLE)) ?? {}; } catch { return {}; } };
+
+function envoyerModele(maintenant = false) {
+  if (!lienSalle || !S.parcours) return;
+  clearTimeout(envoiTimer);
+  envoiTimer = setTimeout(() => lienSalle.envoyer({ t: "modele", modele: S.m,
+    parcours: { etape: MISSIONS[S.parcours.n]?.id ?? null, faits: S.parcours.faits } }), maintenant ? 0 : 1000);
+}
+
+function appliquerConfig(c) {
+  modeImpose = c.mode || LIEN.mode;
+  Object.assign(AIDE, c.aides ?? LIEN.aides);
+  RELAIS = c.albert ? lireRelais(`?albert=${encodeURIComponent(c.albert)}`) : LIEN.relais;
+  const avant = S.salle.imposee;
+  S.salle = { masquees: new Set(c.masquees ?? []), imposee: c.imposee ?? null };
+  calerParcours();
+  if (S.salle.imposee !== avant) toast(S.salle.imposee ? "L'enseignant a choisi l'étape pour toute la classe."
+    : avant ? "Vous reprenez le parcours là où vous en étiez." : "", 3500);
+  setMode(modeImpose ?? S.mode);
+  refresh();
+}
+
+function badgeSalle() {
+  const b = $("#salle-badge");
+  b.hidden = !SALLE;
+  if (!SALLE) return;
+  const { pseudo } = moi();
+  b.dataset.etat = etatSalle;
+  b.innerHTML = `<i class="point" aria-hidden="true"></i><span>Salle ${SALLE}${pseudo ? ` · ${esc(pseudo)}` : ""}</span>`;
+  b.title = { ouvert: "Connecté : l'enseignant voit votre modèle", coupe: "Connexion perdue : nouvel essai en cours",
+    refuse: "Salle introuvable", retire: "Retiré de la salle par l'enseignant" }[etatSalle] ?? "Rejoindre la salle";
+}
+
+function rejoindre() {
+  const { id, pseudo } = moi();
+  if (!pseudo) return demanderPseudo();
+  lienSalle?.fermer();
+  lienSalle = connecter(urlWs(SERVEUR, SALLE, "eleve", { id, pseudo }), {
+    message: (m) => { if (m.t === "config") appliquerConfig(m.config); },
+    etat: (e) => {
+      etatSalle = e;
+      badgeSalle();
+      if (e === "ouvert") envoyerModele(true);
+      if (e === "refuse") toast(`Salle ${SALLE} introuvable : vérifiez le lien donné par l'enseignant.`, 5000);
+      if (e === "retire") { lienSalle = null; toast("L'enseignant a retiré votre session de la salle.", 5000); }
+    },
+  });
+}
+
+function demanderPseudo() {
+  const ancien = moi();
+  const f = openSheet(`<form class="dialogue" id="form-pseudo" autocomplete="off">
+    ${dialogHead(`Rejoindre la salle ${SALLE}`)}
+    <label class="champ"><span class="etiquette">Votre pseudo</span>
+      <input name="pseudo" required maxlength="24" value="${esc(ancien.pseudo ?? "")}" placeholder="Un prénom ou un surnom"></label>
+    <p class="note">L'enseignant voit ce pseudo à côté de votre modèle, et peut le montrer à la classe. Inutile de donner votre nom complet.</p>
+    <footer class="dialogue-pied">
+      <button type="button" class="btn" data-close>Plus tard</button>
+      <button type="submit" class="btn principal">Rejoindre</button>
+    </footer></form>`);
+  const form = $("#form-pseudo", f);
+  setTimeout(() => form.elements.pseudo.focus(), 30);
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const pseudo = form.elements.pseudo.value.trim().slice(0, 24);
+    if (!pseudo) return;
+    const id = ancien.id ?? (crypto.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`);
+    try { localStorage.setItem(KEY_SALLE, JSON.stringify({ id, pseudo })); } catch { /* rien */ }
+    closeSheet();
+    badgeSalle();
+    if (lienSalle && etatSalle === "ouvert" && ancien.pseudo) lienSalle.envoyer({ t: "pseudo", pseudo });
+    else rejoindre();
+  });
+}
+
+// ---------- projection (page enseignant) ----------
+
+let premiereProjection = true;
+function recevoirProjection(e) {
+  if (e.origin !== location.origin || e.data?.t !== "modele") return;
+  let m = e.data.modele;
+  if (m?.v === 5) m = migrer(m);
+  if (!m || m.v !== VERSION || !Array.isArray(m.nodes)) { S.m = initialModel(); S.m.nodes = []; }
+  else { S.m = m; syncParams(S.m); }
+  S.hist = []; S.fut = []; S.ghost = null;
+  refresh();
+  if (premiereProjection) { cv.recenter(); premiereProjection = false; }
+}
 
 // ---------- repli sur Albert ----------
 
@@ -852,8 +989,23 @@ $("#btn-zoom-moins").addEventListener("click", () => cv.zoom(1.25));
 new ResizeObserver(() => drawCurrentChart()).observe($("#inspecteur"));
 
 poserIcones();
-S.parcours = chargerParcours();
-S.m = load();
+if (PROJECTION) {
+  document.body.classList.add("projection");
+  S.parcours = null;
+  S.m = initialModel();
+  S.m.nodes = [];
+  window.addEventListener("message", recevoirProjection);
+  parent.postMessage({ t: "pret" }, location.origin);
+} else {
+  S.parcours = chargerParcours();
+  calerParcours();
+  S.m = load();
+}
 setMode(S.mode);
 setTool("select");
 refresh();
+if (SALLE) {
+  $("#salle-badge").addEventListener("click", demanderPseudo);
+  badgeSalle();
+  rejoindre();
+}
