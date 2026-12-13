@@ -4,6 +4,7 @@ import { LIB } from "./library.js";
 import { simulate, addNode, addLink, getNode, getLink, linkKind, removeNode, removeLink,
   equations, systemTex, fmtNum, initialModel, VERSION, parseLink, setExpr, linkVocabulary, usedParams, syncParams } from "./model.js";
 import { NOMS_FONCTIONS } from "./expr.js";
+import { MISSIONS, ETOILES, evaluer, silhouette } from "./objectifs.js";
 import { createCanvas } from "./canvas.js";
 import { drawChart } from "./chart.js";
 import { shareUrl, readHash, latexDocument, download } from "./share.js";
@@ -11,6 +12,7 @@ import { icone, poserIcones } from "./icones.js";
 
 const KEY = `world-tiers:modele:v${VERSION}`;
 const KEY_MODE = "world-tiers:mode";
+const KEY_PARCOURS = "world-tiers:parcours:v1";
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const mobile = () => matchMedia("(max-width: 860px)").matches;
@@ -76,6 +78,73 @@ const renderCanvas = () => cv.render(S.m, S.sel, kindsOf(S.m), new Set(S.res?.ba
 
 function recompute() {
   try { S.res = simulate(S.m); S.err = null; } catch (e) { S.res = null; S.err = e.message; }
+  verifierMission();
+}
+
+// ---------- parcours (mode guidé) ----------
+
+// Progression : mission courante, missions accomplies, étoiles, indices déjà montrés.
+// L'enseignant peut faire commencer à une mission : ?mission=5.
+function chargerParcours() {
+  let p = null;
+  try { p = JSON.parse(localStorage.getItem(KEY_PARCOURS)); } catch { /* rien */ }
+  p = { n: 0, faits: [], etoiles: [], indices: {}, replie: false, ...(p ?? {}) };
+  const q = +new URLSearchParams(location.search).get("mission");
+  if (q >= 1 && q <= MISSIONS.length) p.n = q - 1;
+  p.n = Math.min(Math.max(0, p.n), MISSIONS.length - 1);
+  return p;
+}
+const sauverParcours = () => { try { localStorage.setItem(KEY_PARCOURS, JSON.stringify(S.parcours)); } catch { /* rien */ } };
+
+let reussite = false;
+function verifierMission() {
+  if (S.mode !== "guide" || !S.parcours) return;
+  const P = S.parcours, M = MISSIONS[P.n];
+  const r = evaluer(S.m, S.res, P.n);
+  if (r.mission && !P.faits.includes(M.id)) { P.faits.push(M.id); reussite = true; }
+  const neuves = r.etoiles.filter((e) => !P.etoiles.includes(e));
+  if (neuves.length) {
+    P.etoiles.push(...neuves);
+    toast(`Étoile trouvée : ${ETOILES.find((e) => e.id === neuves[0]).titre.toLowerCase()}.`);
+  }
+  if (reussite || neuves.length) sauverParcours();
+  renderMission();
+}
+
+function renderMission() {
+  const box = $("#mission");
+  const P = S.parcours;
+  box.hidden = S.mode !== "guide" || !P;
+  if (box.hidden) return;
+  const M = MISSIONS[P.n], fait = P.faits.includes(M.id), nIndices = P.indices[M.id] ?? 0;
+  const atteinte = (k) => k <= P.n || P.faits.includes(MISSIONS[k - 1]?.id);
+  const pas = MISSIONS.map((X, k) => `<button type="button" data-aller="${k}" class="${P.faits.includes(X.id) ? "fait" : ""}${k === P.n ? " courant" : ""}"
+    title="${esc(X.titre)}" aria-label="Mission ${k + 1}" ${atteinte(k) ? "" : "disabled"}></button>`).join("");
+  const etoiles = ETOILES.map((e) => P.etoiles.includes(e.id) ? `<span title="${esc(e.titre)}">${icone("etoile", "plein")}</span>`
+    : `<span title="Étoile à découvrir">${icone("etoile")}</span>`).join("");
+  box.classList.toggle("accomplie", fait);
+  box.innerHTML = `<header class="mission-tete">
+      <span class="mission-num">Mission ${P.n + 1} / ${MISSIONS.length}</span>
+      <span class="mission-pas">${pas}</span>
+      <span class="mission-etoiles" aria-label="${P.etoiles.length} étoile(s) sur ${ETOILES.length}">${etoiles}</span>
+      <button class="icone-btn" data-replier aria-label="${P.replie ? "Déplier" : "Replier"} la mission">${icone(P.replie ? "deplier" : "replier")}</button>
+    </header>
+    ${P.replie ? "" : `<div class="mission-corps">${silhouette(M.forme)}
+      <div><p class="mission-titre">${esc(M.titre)}</p><p class="mission-detail">${esc(M.detail)}</p></div></div>
+    ${nIndices ? `<ol class="indices">${M.indices.slice(0, nIndices).map((h) => `<li>${esc(h)}</li>`).join("")}</ol>` : ""}
+    <footer class="mission-pied">${fait
+      ? `<span class="mission-ok">${icone("coche")}Mission accomplie</span><p class="mission-ensuite">${esc(M.ensuite)}</p>
+         ${P.n < MISSIONS.length - 1 ? `<button class="btn principal" data-suivante>Mission suivante</button>`
+           : `<button class="btn" data-recommencer>Reprendre le parcours au début</button>`}`
+      : nIndices < M.indices.length ? `<button class="btn lien" data-indice>${nIndices ? "Un autre indice" : "Un indice"}</button>` : ""}
+    </footer>`}`;
+  if (reussite) { box.classList.remove("reussie"); void box.offsetWidth; box.classList.add("reussie"); reussite = false; }
+  const aller = (k) => { P.n = k; sauverParcours(); verifierMission(); };
+  $("[data-replier]", box).addEventListener("click", () => { P.replie = !P.replie; sauverParcours(); renderMission(); });
+  $("[data-indice]", box)?.addEventListener("click", () => { P.indices[M.id] = nIndices + 1; sauverParcours(); renderMission(); });
+  $("[data-suivante]", box)?.addEventListener("click", () => aller(P.n + 1));
+  $("[data-recommencer]", box)?.addEventListener("click", () => { P.faits = []; aller(0); });
+  $$("[data-aller]", box).forEach((b) => b.addEventListener("click", () => aller(+b.dataset.aller)));
 }
 
 function refresh() {
@@ -124,6 +193,7 @@ function setMode(mode) {
     b.setAttribute("aria-checked", b.dataset.mode === mode);
     b.disabled = !!modeImpose;
   });
+  verifierMission();
   $("#mode").title = modeImpose ? "Mode fixé par l'enseignant"
     : mode === "guide" ? "Guidé : on ajoute les briques de la bibliothèque" : "Libre : on crée aussi ses propres briques";
 }
@@ -641,6 +711,7 @@ $("#btn-zoom-moins").addEventListener("click", () => cv.zoom(1.25));
 new ResizeObserver(() => drawCurrentChart()).observe($("#inspecteur"));
 
 poserIcones();
+S.parcours = chargerParcours();
 S.m = load();
 setMode(S.mode);
 setTool("select");

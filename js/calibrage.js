@@ -20,18 +20,18 @@ const deuxChiffres = (x) => Number(x.toPrecision(2));
 /**
  * ctx : { nom, A, B, boucle, f, briques }
  *  A, B : { nom, kind, x0 } source et cible de la flèche ; f(p) : le terme au départ si le paramètre vaut p ;
- *  briques : { nomTapé → { nom, kind, x0 } } toutes les briques du modèle.
+ *  briques : { nomTapé → { nom, kind, x0, ref } } toutes les briques ; ref : valeur initiale de bibliothèque.
  * Renvoie { label, value, min, max, step, pct }.
  */
 export function calibrate(ctx) {
   const { nom, A, B, boucle, f, briques } = ctx;
-  const lab = { cible: minuscule(B.nom), source: minuscule(A.nom), boucle };
+  const lab = { cible: minuscule(B.nom), source: minuscule(A.nom), boucle, stock: B.kind === "stock" };
   const [base, suf] = nom.split(/_(.*)/);
 
   // 1. nom connu ; « g_P » : le g de la brique P
   const connu = PARAMS[nom] ?? (suf && briques[suf] && PARAMS[base]);
   if (connu) {
-    const ctxLab = PARAMS[nom] ? lab : { ...lab, cible: minuscule(briques[suf].nom) };
+    const ctxLab = PARAMS[nom] ? lab : { ...lab, cible: minuscule(briques[suf].nom), stock: briques[suf].kind === "stock" };
     const { label, ...v } = connu;
     return { ...v, pct: !!v.pct, label: label(ctxLab) };
   }
@@ -39,9 +39,9 @@ export function calibrate(ctx) {
   // 2. R_max, C_min… : relatif à la valeur initiale de la brique
   const X = suf && briques[base], S = suf && SUFFIXES[suf];
   if (X && S) {
-    const x0 = Math.abs(X.x0) || 1, value = deuxChiffres(S.k(X) * x0);
+    const x0 = Math.abs(X.ref ?? X.x0) || 1, value = deuxChiffres(S.k(X) * x0);
     const max = rond(5 * value), min = deuxChiffres(value / 5);
-    return { label: S.label(minuscule(X.nom)), value, min, max, step: rond((max - min) / 200), pct: false };
+    return { label: S.label(minuscule(X.nom), X), value, min, max, step: rond((max - min) / 200), pct: false };
   }
 
   // 3. ampleur : |terme(p)| ≈ 5 % par an de la valeur initiale de la cible

@@ -15,12 +15,15 @@ const BUILD = [
   // C = C_0 R/R_0 du prototype, écrit comme équation différentielle
   (m) => { addNode(m, "R"); addLink(m, { from: "R", to: "C", expr: "C/R dR/dt" }); },
   (m) => addLink(m, { from: "C", to: "R" }), // proposé : -C
-  (m) => addLink(m, { from: "C", to: "C" }), // proposé : g C, g = 3 %
+  (m) => addLink(m, { from: "C", to: "C", expr: "g C" }),
   (m) => addLink(m, { from: "R", to: "R", expr: "r R" }),
   (m) => setExpr(m, loopOf(m, "R"), "r R (1 - R/R_max)"), // R_max = R_0
   (m) => setExpr(m, loopOf(m, "C"), "gC(1-C/Cmax)"), // C_max = 2 C_0
 ];
-const scenario = (k) => { const m = initialModel(); for (let i = 1; i <= k; i++) BUILD[i](m); return m; };
+// Valeurs du prototype Python (l'ancienne bibliothèque) : R₀ = 200, g = 3 %, r = 5 %, R_max = 200, C_max = 2.
+const PROTO = { "R.init": 200, "p:g": 0.03, "p:r": 0.05, "p:R_max": 200, "p:C_max": 2 };
+const proto = (m) => { for (const [k, v] of Object.entries(PROTO)) if (m.params[k]) m.params[k].value = v; return m; };
+const scenario = (k) => { const m = initialModel(); for (let i = 1; i <= k; i++) { BUILD[i](m); proto(m); } return m; };
 
 const at = (res, id, t) => res.series[id][Math.round(t / 0.5)];
 function check(m, ref, label) {
@@ -125,10 +128,10 @@ test("l'ordre de construction ne change rien", () => {
   const m = initialModel();
   addNode(m, "R");
   addLink(m, { from: "R", to: "R", expr: "r R (1 - R/R_max)" });
-  addLink(m, { from: "C", to: "C" });
+  addLink(m, { from: "C", to: "C", expr: "g C" });
   addLink(m, { from: "C", to: "R" });
   addLink(m, { from: "R", to: "C", expr: "C/R dR/dt" });
-  check(m, REF.s5, "ordre inversé");
+  check(proto(m), REF.s5, "ordre inversé");
 });
 
 test("équations : toujours une équation différentielle", () => {
@@ -141,17 +144,19 @@ test("équations : toujours une équation différentielle", () => {
   assert.ok(systemTex(m).params.includes("g = 3\\,\\%"));
 });
 
-test("modèle simple : -C, g C proposés ; -η C²/R tapé ; proche du prototype", () => {
+test("modèle simple : -C, r C proposés ; -η C²/R tapé ; proche du prototype", () => {
   const m = initialModel(); addNode(m, "R");
   assert.equal(addLink(m, { from: "C", to: "R" }).link.expr, "-C");
-  assert.equal(addLink(m, { from: "C", to: "C" }).link.expr, "g C");
+  const bC = addLink(m, { from: "C", to: "C" }).link;
+  assert.equal(bC.expr, "r C");
+  setExpr(m, bC, "g C");
   const rc = addLink(m, { from: "R", to: "C" }).link;
   assert.equal(rc.expr, "a_RC R", "pas de forme toute faite : taux × source");
   setExpr(m, rc, "-eta C^2/R");
   assert.deepEqual(equations(m, "C"), ["\\frac{dC}{dt} = g\\,C - \\eta\\,\\frac{{C}^{2}}{R}"]);
   assert.equal(m.params["p:g"].label, "Taux de croissance (consommation)");
   assert.equal(m.params["p:eta"].value, 1);
-  const C = simulate(m).series.C;
+  const C = simulate(proto(m)).series.C;
   assert.ok(Math.abs(C[100] - REF.s3.C[0]) < 0.02 && Math.abs(C[200] - REF.s3.C[1]) < 0.03);
   m.params["p:eta"].value = 0; // la consommation ignore la rareté : elle croît sans fin
   assert.ok(simulate(m).series.C.at(-1) > 100);
@@ -161,19 +166,19 @@ test("paramètres : un nom nouveau en crée un, calibré et légendé ; retiré 
   const m = scenario(4);
   const L = loopOf(m, "R");
   setExpr(m, L, "r R (1 - R/Rmax)");
-  assert.deepEqual([m.params["p:R_max"].value, m.params["p:R_max"].label], [200, "Niveau maximal (ressource)"]);
+  assert.deepEqual([m.params["p:R_max"].value, m.params["p:R_max"].label], [1000, "Capacité du milieu (ressource)"]);
   setExpr(m, L, "r R (1 - R/R_max"); // en cours de frappe : R_max reste
   assert.equal(parseLink(m, L).err, "Parenthèse non fermée.");
   assert.ok(m.params["p:R_max"]);
   setExpr(m, L, "r R");
   assert.ok(!m.params["p:R_max"], "plus utilisé : retiré");
-  setExpr(m, L, "k R");
-  assert.equal(m.params["p:k"].label, "Paramètre de la boucle (ressource)");
-  assert.ok(Math.abs(m.params["p:k"].value * 200 - 0.05 * 200) < 1e-9, "k R ≈ 5 % de R_0 par an");
-  m.params["p:k"].value = 0.02; m.params["p:k"].touche = true;
+  setExpr(m, L, "b R");
+  assert.equal(m.params["p:b"].label, "Paramètre de la boucle (ressource)");
+  assert.ok(Math.abs(m.params["p:b"].value * 200 - 0.05 * 200) < 1e-9, "b R ≈ 5 % de R_0 par an");
+  m.params["p:b"].value = 0.02; m.params["p:b"].touche = true;
   setExpr(m, L, "r R");
-  setExpr(m, L, "k R");
-  assert.equal(m.params["p:k"].value, 0.02, "réglage de l'élève conservé");
+  setExpr(m, L, "b R");
+  assert.equal(m.params["p:b"].value, 0.02, "réglage de l'élève conservé");
   setExpr(m, L, "-delta R + gamma + η R + alpha_2");
   assert.equal(parseLink(m, L).err, undefined);
   assert.deepEqual(["delta", "gamma", "eta", "alpha_2"].map((k) => !!m.params[`p:${k}`]), [true, true, true, true]);
@@ -226,7 +231,7 @@ test("brique libre : flèches proposées avec un paramètre calibré", () => {
   assert.deepEqual([m.params["p:a_CP"].value, m.params["p:a_CP"].label], [5, "Effet (consommation → pollution)"]);
   const pp = addLink(m, { from: "P", to: "P" }).link;
   assert.equal(pp.expr, "g_P P");
-  assert.equal(m.params["p:g_P"].label, "Taux de croissance (pollution)");
+  assert.equal(m.params["p:g_P"].label, "Taux de régénération (pollution)", "un taux sur un stock");
   setExpr(m, pp, "-delta P");
   assert.equal(m.params["p:delta"].label, "Taux de dépréciation (pollution)");
   assert.deepEqual(equations(m, "P"), ["\\frac{dP}{dt} = -\\delta\\,P + a_{CP}\\,C"]);

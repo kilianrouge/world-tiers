@@ -208,7 +208,8 @@ export function usedParams(m) {
 export function syncParams(m, Lfirst = null) {
   const briques = {};
   for (const n of m.nodes) {
-    const b = { nom: n.nom, kind: n.kind, x0: valeurInitiale(m, n) };
+    const lib = n.lib && LIB[n.lib], ref = lib && (lib.init ?? lib.base)?.value;
+    const b = { nom: n.nom, kind: n.kind, x0: valeurInitiale(m, n), ref };
     briques[plainName(n.tex)] = b;
     briques[plainName(n.tex).replace(/_/g, "")] = b;
   }

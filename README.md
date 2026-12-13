@@ -79,3 +79,20 @@ devient un paramètre, ajouté à la barre des curseurs avec une valeur, une pla
 
 Un paramètre qu'aucun terme n'utilise plus disparaît, sauf si on a bougé son curseur.
 Le nom d'une brique non reliée à la flèche reste refusé (« C n'est pas relié à cette flèche »).
+
+## Parcours (mode guidé)
+
+En mode guidé, une carte propose une suite de missions, validées automatiquement sur les courbes simulées
+(`js/objectifs.js`). L'élève voit la mission, la silhouette de la courbe visée et, s'il le demande, jusqu'à trois indices.
+Modèle visé (Hubbert de base) : dC/dt = r C (1 − C/(k A R)), dR/dt = −C/A + régénération, dA/dt = a A.
+
+1. Faire croître la consommation (boucle sur C : `r C`)
+2. Faire puiser la consommation dans une ressource (C → R : `-C`)
+3. Limiter l'extraction à ce que permet le stock (R reliée à la boucle de C : `r C (1 - C/(k R))`)
+4. Obtenir un pic puis un effondrement
+5. Rendre la ressource renouvelable (C₀ = 0, R₀ = 100 : `g R` s'emballe, l'élève introduit `R_max`)
+6. Stabiliser la consommation
+7. Ajouter le progrès technique (efficacité A : capacité `k A R`, ressource utilisée `C/A`)
+
+Deux étoiles restent à découvrir sans consigne (croître sans fin sur une ressource épuisable ; laisser une bonne part du stock en terre).
+L'enseignant peut faire commencer à une mission : `?mission=5`.
