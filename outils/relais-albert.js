@@ -42,7 +42,10 @@ async function modeles(env, cle) {
   if (!candidats.length) throw new Error("aucun modèle de texte disponible pour cette clé");
   return candidats;
 }
-const PAR_MINUTE = 30; // questions par adresse IP et par minute (au mieux : compteur propre à chaque instance)
+// questions par adresse IP et par minute (au mieux : compteur propre à chaque instance). Une classe partage
+// souvent une seule adresse : les réponses gardées (plus bas) ne comptent pas.
+const PAR_MINUTE = 120;
+const GARDE = 30 * 24 * 3600; // une réponse est gardée 30 jours : la même question, pour toute la classe, ne coûte qu'un appel
 const vus = new Map();
 
 const court = (s, n = 200) => String(s ?? "").replace(/[\u0000-\u001f]/g, " ").slice(0, n);
@@ -65,7 +68,9 @@ function consigne(q) {
     "et que la dynamique reste visible sur 200 ans : une valeur qui fige la grandeur à sa valeur initiale",
     "(équilibre atteint dès le départ) ou qui la fait exploser en quelques années est mauvaise.",
     "Raisonne sur l'équilibre ou l'ordre de grandeur des termes avant de répondre.",
-    p.label ? `Proposition automatique, peut-être fausse : « ${court(p.label, 90)} », valeur ${Number(p.value)}, plage [${Number(p.min)} ; ${Number(p.max)}].` : "",
+    p.label ? (p.fiable
+      ? `Proposition automatique, tirée d'une forme reconnue et sans doute juste : « ${court(p.label, 90)} », valeur ${Number(p.value)}, plage [${Number(p.min)} ; ${Number(p.max)}]. Garde cette valeur si elle convient ; précise surtout la légende et la plage.`
+      : `Proposition automatique, peut-être fausse : « ${court(p.label, 90)} », valeur ${Number(p.value)}, plage [${Number(p.min)} ; ${Number(p.max)}].`) : "",
     "Donne : une légende courte en français qui dit le rôle du paramètre à sa place dans l'équation",
     "(au plus 8 mots, suivie entre parenthèses du nom en minuscules de la brique concernée),",
     "une valeur par défaut qui donne une dynamique lisible avec les valeurs initiales indiquées,",
@@ -128,17 +133,26 @@ export default {
     if (req.method !== "POST") return repondre({ erreur: "POST seulement" }, 405);
     if (!env.ALBERT_KEY) return repondre({ erreur: "clé Albert absente (variable ALBERT_KEY)" }, 500);
 
-    // limite de débit, au mieux
-    const ip = req.headers.get("CF-Connecting-IP") ?? "?";
-    const now = Date.now(), t = (vus.get(ip) ?? []).filter((x) => now - x < 60000);
-    if (t.length >= PAR_MINUTE) return repondre({ erreur: "trop de questions, réessayez dans une minute" }, 429);
-    vus.set(ip, [...t, now]);
-
     const brut = await req.text();
     if (brut.length > 8000) return repondre({ erreur: "question trop longue" }, 413);
     let q;
     try { q = JSON.parse(brut); } catch { return repondre({ erreur: "JSON invalide" }, 400); }
     if (!q?.parametre || !q?.equation) return repondre({ erreur: "parametre et equation requis" }, 400);
+
+    // la même question (même consigne) a-t-elle déjà reçu une réponse ? Les élèves d'une classe écrivent
+    // souvent les mêmes équations : on ne paie qu'une fois.
+    const empreinte = [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(consigne(q))))]
+      .map((x) => x.toString(16).padStart(2, "0")).join("");
+    const cleCache = new Request(`https://relais-albert.cache/${empreinte}`);
+    const cache = globalThis.caches?.default;
+    const gardee = cache && await cache.match(cleCache);
+    if (gardee) return repondre(await gardee.json());
+
+    // limite de débit, au mieux (seulement pour les questions nouvelles)
+    const ip = req.headers.get("CF-Connecting-IP") ?? "?";
+    const now = Date.now(), t = (vus.get(ip) ?? []).filter((x) => now - x < 60000);
+    if (t.length >= PAR_MINUTE) return repondre({ erreur: "trop de questions, réessayez dans une minute" }, 429);
+    vus.set(ip, [...t, now]);
 
     let ordre;
     try { ordre = await modeles(env, env.ALBERT_KEY); } catch (e) { return repondre({ erreur: e.message }, 502); }
@@ -161,7 +175,10 @@ export default {
       if (!rep.ok) { echecs.push(`${nom} : ${rep.status} ${court(await rep.text(), 120)}`); continue; }
       const contenu = (await rep.json())?.choices?.[0]?.message?.content;
       const r = propre(lireJson(contenu));
-      if (r) return repondre(r);
+      if (r) {
+        if (cache) await cache.put(cleCache, new Response(JSON.stringify(r), { headers: { "Cache-Control": `max-age=${GARDE}` } }));
+        return repondre(r);
+      }
       echecs.push(`${nom} : réponse inutilisable ${court(contenu, 120)}`);
     }
     candidats = null; // relire la liste la prochaine fois

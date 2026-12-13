@@ -1,5 +1,6 @@
-// Repli sur Albert (l'IA de l'État) pour les paramètres que le calibrage local ne sait pas lire
-// (calibrage.js les marque sur : false : b C², exp(-c/R), effet d'une brique dans un terme composé…).
+// Albert (l'IA de l'État) donne la légende, la valeur et la plage de chaque paramètre nouveau. Le calibrage
+// local (calibrage.js) répond tout de suite et sert de proposition ; il dit si elle est sûre (sur : true, une forme
+// reconnue : taux, plafond…) ou non (sur : false : b C², exp(-c/R), effet d'une brique dans un terme composé…).
 //
 // Albert n'accepte pas les appels directs d'une page web : on passe par un relais (outils/relais-albert.js)
 // qui garde la clé de l'enseignant et écrit lui-même la consigne. Son adresse voyage dans le lien élève
@@ -36,7 +37,7 @@ export function question(m, pid, { paramsDe, estEtat, valeurInitiale }) {
     // les autres paramètres de la même équation : leur valeur compte pour régler celui-ci (r pour b dans r C - b C²)
     parametres: B ? [...new Set(paramsDe(m, B))].filter((k) => k !== pid && m.params[k]).map((k) => ({
       symbole: texte(m.params[k].tex), valeur: m.params[k].value, legende: m.params[k].label })) : [],
-    proposition: { label: P.label, value: P.value, min: P.min, max: P.max, pct: !!P.pct },
+    proposition: { label: P.label, value: P.value, min: P.min, max: P.max, pct: !!P.pct, fiable: P.sur !== false },
   };
 }
 

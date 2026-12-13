@@ -134,8 +134,9 @@ devient un paramètre, ajouté à la barre des curseurs avec une valeur, une pla
 - ailleurs, `X/p` ou `p/X` (`exp(-c/R)`, `-C/(e A)`) : une échelle, à la valeur de X ;
 - sinon : la valeur qui donne au terme qui contient p, au départ, une ampleur de 5 % par an de la grandeur.
 
-La plage contient toujours la valeur. Les formes reconnues sont dites sûres ; les autres (`b C^2`, effet d'une brique
-dans un terme composé, forme inconnue) sont soumises à **Albert** si l'enseignant a réglé un relais (voir plus bas).
+La plage contient toujours la valeur. Les formes reconnues sont dites sûres, les autres (`b C^2`, effet d'une brique
+dans un terme composé, forme inconnue) non. Si l'enseignant a réglé un relais, chaque paramètre est ensuite soumis
+à **Albert** (voir plus bas), les incertains d'abord.
 
 Un clic sur la valeur d'un paramètre permet de la saisir (en % pour un taux) ; la plage s'élargit si besoin.
 Si l'élève déplace un paramètre à une autre place, il est recalibré (une part de 10 % ne devient pas un taux de 10 %) ;
@@ -144,13 +145,16 @@ n'utilise plus quitte la barre, même réglé (sauf pendant la frappe d'une équ
 
 ## Albert
 
-Quand le calibrage local n'est pas sûr, World⅓ demande à Albert (l'IA de l'État) une légende, une valeur et une plage.
+Pour chaque paramètre nouveau, World⅓ demande à Albert (l'IA de l'État) une légende, une valeur et une plage.
+L'estimation locale s'affiche aussitôt et lui sert de proposition (dite sûre ou non) ; pour une forme reconnue,
+une valeur d'Albert à plus d'un facteur 10 de la valeur locale est écartée (sa légende et sa plage restent).
+Trois questions au plus sont en cours à la fois.
 L'API Albert n'accepte pas les appels directs d'une page web, et une clé écrite dans la page serait lisible
 par les élèves : on passe par un relais, `outils/relais-albert.js`, un Cloudflare Worker gratuit qui garde la clé,
 écrit lui-même la consigne et ne renvoie que `{ label, value, min, max, pct }` (mode d'emploi en tête du fichier).
 Son adresse se règle sur la page enseignant (bouton « Tester le relais ») et voyage dans le lien élève (`?albert=…`).
 La réponse est vérifiée, appliquée tant que le paramètre n'a pas bougé de place ni été réglé, et gardée en mémoire :
-la même question n'est posée qu'une fois. Sans relais, ou si Albert ne répond pas, l'estimation locale reste.
+la même question n'est posée qu'une fois par navigateur, et le relais garde 30 jours ses réponses pour toute la classe. Sans relais, ou si Albert ne répond pas, l'estimation locale reste.
 
 ## Parcours (mode guidé)
 

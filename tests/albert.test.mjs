@@ -92,3 +92,31 @@ test("client → relais → client, de bout en bout", async () => {
   assert.equal(r.label, "Coefficient d'encombrement (consommation)");
   assert.equal(r.value, 0.001);
 });
+
+test("question : la proposition locale dit si elle est sûre", () => {
+  const m = initialModel();
+  addLink(m, { from: "C", to: "C" });
+  setEquation(m, getNode(m, "C"), "r C - b C^2");
+  assert.equal(question(m, "p:r", { paramsDe, estEtat, valeurInitiale }).proposition.fiable, true, "r C : un taux, forme reconnue");
+  assert.equal(question(m, "p:b", { paramsDe, estEtat, valeurInitiale }).proposition.fiable, false);
+});
+
+test("relais : la consigne distingue proposition sûre et incertaine ; une réponse est gardée pour la classe", async () => {
+  const base = { parametre: "r", equation: "dC/dt = r C", briques: [] };
+  const contenu = '{"label": "Taux de croissance (consommation)", "value": 0.03, "min": 0, "max": 0.1, "pct": true}';
+  const sure = await viaRelais({ ...base, proposition: { label: "Taux de croissance (consommation)", value: 0.03, min: 0, max: 0.1, fiable: true } }, { contenu });
+  assert.match(sure.envoye.init.body.messages[1].content, /sans doute juste/);
+  const incertaine = await viaRelais({ ...base, proposition: { label: "Échelle", value: 2, min: 0, max: 8, fiable: false } }, { contenu });
+  assert.match(incertaine.envoye.init.body.messages[1].content, /peut-être fausse/);
+  // un cache simulé (caches.default du Worker) : la deuxième question identique n'appelle pas Albert
+  const memo = new Map();
+  globalThis.caches = { default: { match: async (r) => memo.get(r.url)?.clone(), put: async (r, rep) => { memo.set(r.url, rep); } } };
+  try {
+    const q = { ...base, parametre: "g" };
+    const a = await viaRelais(q, { contenu });
+    assert.ok(a.envoye, "première fois : Albert est appelé");
+    const b = await viaRelais(q, { contenu: "ne devrait pas servir" });
+    assert.equal(b.envoye, null, "deuxième fois : réponse gardée");
+    assert.deepEqual(b.json, a.json);
+  } finally { delete globalThis.caches; }
+});

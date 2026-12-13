@@ -41,7 +41,7 @@ const AIDE = { ...LIEN.aides };
 // sans l'aide « explications », le message dit ce qui ne va pas, pas quelle flèche tracer
 const message = (err) => (err && !AIDE.explications ? err.replace(/ : tracez .*$/, ".") : err);
 const couleur = (x) => (AIDE.couleurs ? enCouleur(x) : x.tex);
-// le relais Albert, s'il est réglé (lien ou enseignant) : consulté pour les paramètres incertains
+// le relais Albert, s'il est réglé (lien ou enseignant) : consulté pour chaque paramètre nouveau
 let RELAIS = PROJECTION ? null : LIEN.relais;
 
 const S = {
@@ -488,12 +488,14 @@ function recevoirProjection(e) {
   if (premiereProjection) { cv.recenter(); premiereProjection = false; }
 }
 
-// ---------- repli sur Albert ----------
+// ---------- Albert ----------
 
-// Un paramètre que le calibrage local ne sait pas lire (sur : false) est soumis à Albert, par le relais.
-// La réponse remplace légende, valeur et plage, tant que le paramètre est à la même place et que l'élève
-// n'y a pas touché. Les réponses sont gardées : la même question n'est posée qu'une fois.
+// Chaque paramètre nouveau est soumis à Albert, par le relais : le calibrage local répond d'abord (la page
+// n'attend pas), Albert précise ensuite légende, valeur et plage. Les paramètres incertains passent en premier.
+// La réponse s'applique tant que le paramètre est à la même place et que l'élève n'y a pas touché.
+// Les réponses sont gardées : la même question n'est posée qu'une fois (et le relais les garde pour la classe).
 const KEY_ALBERT = "world-tiers:albert:v1";
+const EN_VOL = 3; // questions en cours à la fois, au plus : une étape entière ne part pas d'un bloc
 const enCours = new Set(), echecs = new Set();
 let albertTimer = null;
 const memoire = () => { try { return JSON.parse(localStorage.getItem(KEY_ALBERT)) ?? {}; } catch { return {}; } };
@@ -501,8 +503,11 @@ function consulterAlbert() {
   if (!RELAIS) return;
   clearTimeout(albertTimer);
   albertTimer = setTimeout(() => {
-    for (const [pid, P] of Object.entries(S.m.params)) {
-      if (!pid.startsWith("p:") || P.sur !== false || P.albert === P.role || P.touche) continue;
+    const attente = Object.entries(S.m.params)
+      .filter(([pid, P]) => pid.startsWith("p:") && P.albert !== P.role && !P.touche)
+      .sort(([, a], [, b]) => (a.sur !== false) - (b.sur !== false));
+    for (const [pid, P] of attente) {
+      if (enCours.size >= EN_VOL) break; // la suite partira quand une réponse arrive
       const q = question(S.m, pid, { paramsDe, estEtat, valeurInitiale });
       const cle = JSON.stringify([q.equation, q.parametre, P.role]);
       if (enCours.has(cle) || echecs.has(cle)) continue;
@@ -512,13 +517,19 @@ function consulterAlbert() {
       demander(RELAIS, q).then((r) => {
         try { localStorage.setItem(KEY_ALBERT, JSON.stringify({ ...memoire(), [cle]: r })); } catch { /* rien */ }
         appliquerAlbert(pid, P.role, r, true);
-      }, () => echecs.add(cle)).finally(() => enCours.delete(cle));
+      }, () => echecs.add(cle)).finally(() => { enCours.delete(cle); consulterAlbert(); });
     }
   }, 1200);
 }
 function appliquerAlbert(pid, role, r, annoncer) {
   const P = S.m.params[pid];
   if (!P || P.role !== role || P.touche) return; // déplacé ou réglé entre-temps
+  // garde-fou : une forme reconnue (taux, plafond…) a une valeur sûre ; si Albert s'en écarte de plus d'un
+  // facteur 10, on garde la valeur locale (et la légende d'Albert), dans une plage qui la contient
+  if (P.sur !== false && P.value && !(Math.abs(r.value / P.value) <= 10 && Math.abs(r.value / P.value) >= 0.1)) {
+    r = { ...r, value: P.value, pct: P.pct, min: Math.min(P.min, r.min), max: Math.max(P.max, r.max), step: P.step };
+    if (r.pct && r.max > 1) r.max = Math.max(1, P.value);
+  }
   Object.assign(P, r, { albert: role });
   recompute();
   renderCanvas();
