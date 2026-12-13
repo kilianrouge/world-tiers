@@ -28,16 +28,16 @@ test("même place, autre lettre : même légende, même valeur", () => {
 });
 
 test("chaque place a son rôle", () => {
-  assert.deepEqual(lire("r C", "r"), ["Taux de croissance (consommation)", 0.15]);
+  assert.deepEqual(lire("r C", "r"), ["Taux de croissance (consommation)", 0.03]);
   assert.deepEqual(lire("r C (1 - C/s)", "s"), ["Niveau de saturation (consommation)", 30]);
   assert.deepEqual(lire("r C (1 - C/(k R))", "k"), ["Part du stock extractible chaque année (ressource)", 0.05]);
   assert.deepEqual(lire("r C R/(R + h)", "h"), ["Seuil de demi-saturation (ressource)", 1000]);
   assert.deepEqual(lire("r C (R/1000)^e", "e"), ["Élasticité (ressource → consommation)", 1]);
-  assert.deepEqual(lire("r C", "d", "-d R"), ["Taux de dépréciation (ressource)", 0.05]);
+  assert.deepEqual(lire("r C", "d", "-d R"), ["Taux de dépréciation (ressource)", 0.03]);
   assert.equal(lire("r C + u", "u")[0], "Apport constant (consommation)");
 });
 
-test("déplacer un paramètre dans l'équation change sa légende ; sa valeur suit tant qu'on n'y a pas touché", () => {
+test("déplacer un paramètre dans l'équation le recalibre ; chaque place garde le réglage de l'élève", () => {
   const m = initialModel();
   addNode(m, "R");
   addLink(m, { from: "R", to: "C" });
@@ -48,13 +48,19 @@ test("déplacer un paramètre dans l'équation change sa légende ; sa valeur su
   assert.deepEqual([m.params["p:k"].label, m.params["p:k"].value], ["Part du stock extractible chaque année (ressource)", 0.05]);
   m.params["p:k"].value = 0.1; m.params["p:k"].touche = true;
   eq(m, "C", "k C");
-  assert.deepEqual([m.params["p:k"].label, m.params["p:k"].value], ["Taux de croissance (consommation)", 0.1], "réglage de l'élève gardé");
+  assert.deepEqual([m.params["p:k"].label, m.params["p:k"].value, m.params["p:k"].max], ["Taux de croissance (consommation)", 0.03, 0.1],
+    "autre place : la part de 10 % ne devient pas un taux de 10 %");
+  eq(m, "C", "r C (1 - C/(k R))");
+  assert.deepEqual([m.params["p:k"].label, m.params["p:k"].value], ["Part du stock extractible chaque année (ressource)", 0.1],
+    "retour à la place réglée (une frappe en cours) : le réglage revient");
+  // la plage contient toujours la valeur
+  for (const P of Object.values(m.params)) assert.ok(P.min <= P.value && P.value <= P.max && P.step > 0, P.tex);
 });
 
 test("un taux sur la grandeur elle-même, un effet sur une autre", () => {
-  assert.deepEqual(lire("r C + s R", "s"), ["Effet (ressource → consommation)", lire("r C + s R", "s")[1]]);
+  assert.deepEqual(lire("r C + s R", "s"), ["Effet de ressource sur consommation", lire("r C + s R", "s")[1]]);
   assert.equal(lire("r C", "b", "b R - C")[0], "Taux de régénération (ressource)");
-  assert.equal(lire("r C", "w", "-w C")[0], "Effet (consommation → ressource)");
+  assert.deepEqual(lire("r C", "w", "-w C"), ["Prélèvement par unité de consommation (ressource)", 1], "une unité consommée, une unité prélevée");
 });
 
 test("variable intermédiaire : coefficients et constantes", () => {

@@ -61,6 +61,7 @@ npm test
 | `js/model.js` | grammaire (stocks, variables, intermédiaires, flèches, équations, paramètres automatiques), simulation, signes, équations LaTeX |
 | `js/library.js` | bibliothèque : briques et leur taux propre |
 | `js/calibrage.js` | valeur, plage et légende d'un paramètre nouveau |
+| `js/albert.js`, `outils/relais-albert.js` | repli sur Albert : client et relais |
 | `js/canvas.js` | schéma interactif : outils sélection et lien |
 | `js/icones.js` | icônes de l'interface |
 | `js/chart.js` | graphe temporel |
@@ -103,15 +104,31 @@ Tout nom nouveau tapé dans une équation (une lettre ou un mot grec, avec un in
 devient un paramètre, ajouté à la barre des curseurs avec une valeur, une plage et une légende déduites de sa
 **place dans l'équation**, jamais de sa lettre (`js/calibrage.js`) :
 - facteur de la grandeur elle-même, `p C` dans dC/dt : taux de croissance (variable), de régénération (stock),
-  de dépréciation (`-p R`), au taux propre de la brique (C : 15 %, R : 8 %, A : 3 %) ;
-  facteur d'une autre grandeur, `p R` dans dC/dt : effet de R sur C (dans une intermédiaire : coefficient) ;
-- `X/p` dans un frein, ou `(p - X)` : capacité du milieu (stock, = sa valeur intacte) ou niveau de saturation (variable, 30 ×) ;
-- `X/(p Y)` : plafond de X en part de Y (part du stock extractible chaque année, 5 % pour C et R) ;
+  de dépréciation (`-p R`, 3 %), au taux propre de la brique (C : 3 %, R : 8 %, A : 3 %) ;
+- `-p C` dans dR/dt (un flux qui vide un stock) : prélèvement par unité de consommation, 1 ;
+- `X/p` dans un frein `(1 - X/p)`, ou `(p - X)` : capacité du milieu (stock, = sa valeur intacte) ou niveau de saturation (variable, 30 ×) ;
+- `X/(p Y)` dans un frein, ou formule d'une intermédiaire : part du stock extractible chaque année (5 % pour C et R) ;
 - `X/(X + p)` : seuil de demi-saturation ; `X^p` : élasticité ; `X/p` seul : délai ; `p` seul : apport constant ;
-- sinon : la valeur qui donne au terme, au départ, une ampleur de 5 % par an de la grandeur.
+- ailleurs, `X/p` ou `p/X` (`exp(-c/R)`, `-C/(e A)`) : une échelle, à la valeur de X ;
+- sinon : la valeur qui donne au terme qui contient p, au départ, une ampleur de 5 % par an de la grandeur.
 
-Si l'élève déplace un paramètre dans l'équation, sa légende suit ; sa valeur aussi, tant qu'il n'a pas bougé son curseur.
-Un paramètre qu'aucune équation n'utilise plus disparaît, sauf si on a bougé son curseur.
+La plage contient toujours la valeur. Les formes reconnues sont dites sûres ; les autres (`b C^2`, effet d'une brique
+dans un terme composé, forme inconnue) sont soumises à **Albert** si l'enseignant a réglé un relais (voir plus bas).
+
+Un clic sur la valeur d'un paramètre permet de la saisir (en % pour un taux) ; la plage s'élargit si besoin.
+Si l'élève déplace un paramètre à une autre place, il est recalibré (une part de 10 % ne devient pas un taux de 10 %) ;
+chaque place garde son réglage, qu'on retrouve en revenant à l'ancienne forme. Un paramètre qu'aucune équation
+n'utilise plus quitte la barre, même réglé (sauf pendant la frappe d'une équation incomplète).
+
+## Albert
+
+Quand le calibrage local n'est pas sûr, World⅓ demande à Albert (l'IA de l'État) une légende, une valeur et une plage.
+L'API Albert n'accepte pas les appels directs d'une page web, et une clé écrite dans la page serait lisible
+par les élèves : on passe par un relais, `outils/relais-albert.js`, un Cloudflare Worker gratuit qui garde la clé,
+écrit lui-même la consigne et ne renvoie que `{ label, value, min, max, pct }` (mode d'emploi en tête du fichier).
+Son adresse se règle sur la page enseignant (bouton « Tester le relais ») et voyage dans le lien élève (`?albert=…`).
+La réponse est vérifiée, appliquée tant que le paramètre n'a pas bougé de place ni été réglé, et gardée en mémoire :
+la même question n'est posée qu'une fois. Sans relais, ou si Albert ne répond pas, l'estimation locale reste.
 
 ## Parcours (mode guidé)
 

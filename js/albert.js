@@ -1,0 +1,69 @@
+// Repli sur Albert (l'IA de l'État) pour les paramètres que le calibrage local ne sait pas lire
+// (calibrage.js les marque sur : false : b C², exp(-c/R), effet d'une brique dans un terme composé…).
+//
+// Albert n'accepte pas les appels directs d'une page web : on passe par un relais (outils/relais-albert.js)
+// qui garde la clé de l'enseignant et écrit lui-même la consigne. Son adresse voyage dans le lien élève
+// (?albert=https://…), réglée sur la page enseignant. Sans relais, rien n'est demandé.
+
+const texte = (tex) => String(tex ?? "").replace(/\\mathit\{([^}]*)\}/g, "$1").replace(/\\([A-Za-z]+)\s*/g, "$1").replace(/[{}]/g, "");
+
+/** L'adresse du relais lue dans le lien : https (ou http en local), sinon null. */
+export function lireRelais(search) {
+  const u = new URLSearchParams(search).get("albert");
+  if (!u) return null;
+  try {
+    const url = new URL(u);
+    const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+    return url.protocol === "https:" || (local && url.protocol === "http:") ? url.href : null;
+  } catch { return null; }
+}
+
+/** Ce qu'on envoie au relais : le paramètre, l'équation où il figure, le modèle, la proposition locale. */
+export function question(m, pid, { paramsDe, estEtat, valeurInitiale }) {
+  const P = m.params[pid];
+  const B = m.nodes.find((n) => paramsDe(m, n).includes(pid));
+  const membre = (n) => (estEtat(n) ? `d${texte(n.tex)}/dt` : texte(n.tex));
+  return {
+    parametre: texte(P.tex),
+    brique: B ? { nom: B.nom, symbole: texte(B.tex) } : null,
+    equation: B ? `${membre(B)} = ${B.expr}` : "",
+    briques: m.nodes.map((n) => ({
+      nom: n.nom, symbole: texte(n.tex),
+      type: n.kind === "stock" ? "stock" : n.kind === "aux" ? "variable intermédiaire" : "variable",
+      initiale: estEtat(n) ? valeurInitiale(m, n) : null,
+      equation: n.expr ? `${membre(n)} = ${n.expr}` : "",
+    })),
+    proposition: { label: P.label, value: P.value, min: P.min, max: P.max, pct: !!P.pct },
+  };
+}
+
+const rond = (x) => {
+  if (!(x > 0) || !isFinite(x)) return 1;
+  const e = 10 ** Math.floor(Math.log10(x)), f = x / e;
+  return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * e;
+};
+
+/** Vérifie et range la réponse : { label, value, min, max, step, pct }, ou null si elle est inutilisable. */
+export function valider(r) {
+  if (!r || typeof r !== "object") return null;
+  const label = String(r.label ?? "").replace(/[<>]/g, "").replace(/\s+/g, " ").trim().slice(0, 90);
+  let value = Number(r.value), min = Number(r.min), max = Number(r.max);
+  if (!label || !isFinite(value) || Math.abs(value) > 1e9) return null;
+  if (!isFinite(min) || min > value) min = value >= 0 ? 0 : -rond(4 * -value);
+  if (!isFinite(max) || max <= value) max = rond(Math.max(4 * Math.abs(value), 1e-9));
+  if (max <= min) return null;
+  return { label: label[0].toUpperCase() + label.slice(1), value, min, max, step: rond((max - min) / 400), pct: !!r.pct && max <= 5 };
+}
+
+/** Demande au relais ; renvoie la réponse validée, ou lève une erreur. */
+export async function demander(relais, q, { delai = 15000, fetch: f = globalThis.fetch } = {}) {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), delai);
+  try {
+    const rep = await f(relais, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(q), signal: ctrl.signal });
+    if (!rep.ok) throw new Error(`Albert indisponible (${rep.status})`);
+    const v = valider(await rep.json());
+    if (!v) throw new Error("Réponse d'Albert inutilisable");
+    return v;
+  } finally { clearTimeout(t); }
+}

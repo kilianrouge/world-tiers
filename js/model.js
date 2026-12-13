@@ -112,7 +112,7 @@ export function addLink(m, spec) {
 
 // ---------- Équations ----------
 
-const valeurInitiale = (m, n) => m.params[n.params.init ?? n.params.base]?.value ?? 1;
+export const valeurInitiale = (m, n) => m.params[n.params.init ?? n.params.base]?.value ?? 1;
 
 /**
  * Le vocabulaire de l'équation de n : les briques dont une flèche arrive sur n (n lui-même s'il a
@@ -179,6 +179,9 @@ export function setEquation(m, n, text) {
   syncParams(m, n);
 }
 
+/** Les paramètres que l'équation de n utilise. */
+export const paramsDe = (m, n) => refs(parseNode(m, n).e).filter((r) => r.pid).map((r) => r.pid);
+
 /** L'équation de n fait-elle intervenir la brique id ? */
 export function utilise(m, n, id) {
   const { e } = parseNode(m, n);
@@ -194,10 +197,14 @@ export function usedParams(m) {
   return used;
 }
 
+// ce qu'un paramètre garde de sa place : calibrage, réglage de l'élève, proposition d'Albert
+const reglage = (P) => Object.fromEntries(["value", "min", "max", "step", "pct", "label", "sur", "touche", "albert"]
+  .filter((k) => P[k] !== undefined).map((k) => [k, P[k]]));
+
 /**
- * Crée les paramètres des noms nouveaux et retire ceux qu'aucune équation n'utilise plus (sauf si l'élève
- * a bougé leur curseur). Légende et valeur suivent la place du paramètre dans l'équation (calibrage.js) :
- * si l'élève le déplace, la légende suit ; la valeur aussi, tant qu'il n'y a pas touché.
+ * Crée les paramètres des noms nouveaux et retire ceux qu'aucune équation n'utilise plus.
+ * Légende, valeur et plage suivent la place du paramètre dans l'équation (calibrage.js) : s'il change de
+ * place, il est recalibré ; à la même place, il garde le réglage de l'élève (curseur, valeur saisie).
  */
 export function syncParams(m, nFirst = null) {
   const noeuds = {};
@@ -207,7 +214,14 @@ export function syncParams(m, nFirst = null) {
   }
   const nodes = [...m.nodes];
   if (nFirst) nodes.sort((a, b) => (b === nFirst) - (a === nFirst));
-  const vus = new Set();
+  const vus = new Set(), apres = [];
+  const caler = (B, e, s, pid) => {
+    const get = (p) => (r) => r.der ? 0 : r.pid === pid ? p : r.pid ? m.params[r.pid]?.value ?? 1
+      : estEtat(getNode(m, r.id)) ? valeurInitiale(m, getNode(m, r.id)) : 1;
+    const c = calibrate({ e, pid, noeuds, val: (x) => { const fn = toFn(x); return (p) => fn(get(p)); },
+      B: { id: B.id, nom: B.nom, kind: B.kind, x0: noeuds[B.id].x0, taux: B.lib && LIB[B.lib]?.taux } });
+    poser(pid, s.tex, c);
+  };
   for (const B of nodes) {
     const { e } = parseNode(m, B);
     if (!e) continue;
@@ -215,22 +229,30 @@ export function syncParams(m, nFirst = null) {
       const pid = s.ref?.pid;
       if (!pid?.startsWith(AUTO) || vus.has(pid)) continue;
       vus.add(pid);
-      const fn = toFn(e);
-      const get = (p) => (r) => r.der ? 0 : r.pid === pid ? p : r.pid ? m.params[r.pid]?.value ?? 1
-        : estEtat(getNode(m, r.id)) ? valeurInitiale(m, getNode(m, r.id)) : 1;
-      const c = calibrate({ e, pid, noeuds, f: (p) => fn(get(p)),
-        B: { id: B.id, nom: B.nom, kind: B.kind, x0: noeuds[B.id].x0, taux: B.lib && LIB[B.lib]?.taux } });
-      const P = m.params[pid];
-      if (!P) m.params[pid] = { tex: s.tex, ...c, auto: true };
-      else if (!P.touche && P.role !== c.role) m.params[pid] = { ...P, ...c };
-      else Object.assign(P, { label: c.label, role: c.role });
+      // un nouveau paramètre réglé par l'ampleur de son terme attend que les autres aient leur valeur
+      if (!m.params[pid]) apres.push([B, e, s, pid]);
+      else caler(B, e, s, pid);
     }
+  }
+  for (const [B, e, s, pid] of apres) caler(B, e, s, pid);
+  // un paramètre calé avant ses voisins du même terme (s et t dans s t R) est recalé une fois tous connus, s'il n'est pas sûr
+  for (const [B, e, s, pid] of apres) if (!m.params[pid].sur) { delete m.params[pid]; caler(B, e, s, pid); }
+
+  function poser(pid, tex, c) {
+    const P = m.params[pid];
+    if (!P) m.params[pid] = { tex, ...c, auto: true };
+    else if (P.role !== c.role) {
+      // une autre place, un autre paramètre : nouveau calibrage, même si l'élève avait réglé l'ancien.
+      // Chaque place garde son réglage : revenir à l'ancienne forme (une frappe en cours) le retrouve.
+      const memo = { ...(P.memo ?? {}), ...(P.role ? { [P.role]: reglage(P) } : {}) };
+      m.params[pid] = { tex, ...c, ...(memo[c.role] ?? {}), auto: true, memo };
+    } else if (!P.albert) Object.assign(P, { label: c.label, sur: c.sur });
   }
   // une équation en cours de frappe (incomplète) garde les paramètres qu'elle nomme
   const used = usedParams(m);
   const enCours = m.nodes.filter((n) => parseNode(m, n).err).map((n) => n.expr);
   for (const pid of Object.keys(m.params)) {
-    if (!pid.startsWith(AUTO) || used.has(pid) || m.params[pid].touche || enCours.some((x) => ecritDans(x, pid))) continue;
+    if (!pid.startsWith(AUTO) || used.has(pid) || enCours.some((x) => ecritDans(x, pid))) continue;
     delete m.params[pid];
   }
 }
@@ -358,11 +380,12 @@ export function polarites(m) {
 
 // ---------- Équations en LaTeX ----------
 
+// trois chiffres significatifs : 0,001 ne s'affiche jamais « 0 »
 export const fmtNum = (v, pct = false) => {
-  if (pct) return `${(v * 100).toLocaleString("fr-FR", { maximumFractionDigits: 1 })} %`;
-  const a = Math.abs(v);
-  const d = a >= 100 ? 0 : a >= 10 ? 1 : 2;
-  return v.toLocaleString("fr-FR", { maximumFractionDigits: d });
+  const x = pct ? v * 100 : v, a = Math.abs(x);
+  const t = a === 0 ? "0" : a >= 100 ? x.toLocaleString("fr-FR", { maximumFractionDigits: 0 })
+    : x.toLocaleString("fr-FR", { maximumSignificantDigits: 3 });
+  return pct ? `${t} %` : t;
 };
 const texNum = (v) => fmtNum(v).replace(",", "{,}").replace(/ | /g, "\\,");
 const texVal = (p) => (p.pct ? `${texNum(p.value * 100)}\\,\\%` : texNum(p.value));

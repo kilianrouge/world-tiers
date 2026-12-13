@@ -2,6 +2,7 @@
 
 import { AIDES, lienEleve } from "./aides.js";
 import { MISSIONS, silhouette } from "./objectifs.js";
+import { lireRelais, demander } from "./albert.js";
 
 const KEY = "world-tiers:admin";
 const $ = (s, r = document) => r.querySelector(s);
@@ -9,7 +10,7 @@ const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 const base = new URL("./", location.href).href;
 
-const defaut = () => ({ mode: "", etape: 1, aides: Object.fromEntries(AIDES.map((a) => [a.id, a.defaut])) });
+const defaut = () => ({ mode: "", etape: 1, albert: "", aides: Object.fromEntries(AIDES.map((a) => [a.id, a.defaut])) });
 let R = defaut();
 try {
   const r = JSON.parse(localStorage.getItem(KEY));
@@ -33,7 +34,8 @@ function afficher() {
   f.elements.etape.value = String(R.etape);
   f.elements.etape.disabled = R.mode === "libre";
   $$('input[name="aide"]', f).forEach((c) => { c.checked = !!R.aides[c.value]; });
-  const lien = lienEleve(base, { mode: R.mode || null, etape: R.etape, aides: R.aides });
+  if (document.activeElement !== f.elements.albert) f.elements.albert.value = R.albert ?? "";
+  const lien = lienEleve(base, { mode: R.mode || null, etape: R.etape, aides: R.aides, albert: relais() ?? "" });
   $("#lien").value = lien;
   $("#ouvrir").href = lien;
   try { localStorage.setItem(KEY, JSON.stringify(R)); } catch { /* rien */ }
@@ -54,5 +56,24 @@ $("#copier").addEventListener("click", () => {
     () => { $("#lien").select(); $("#statut").textContent = "Copie impossible : sélectionnez le lien à la main."; });
 });
 $("#lien").addEventListener("focus", (e) => e.target.select());
+
+// le relais : une adresse https (http seulement en local)
+const relais = () => (R.albert ? lireRelais(`?albert=${encodeURIComponent(R.albert)}`) : null);
+$("#reglages").elements.albert.addEventListener("input", (e) => { R.albert = e.target.value.trim(); afficher(); $("#statut-albert").textContent = ""; });
+$("#tester").addEventListener("click", async () => {
+  const st = $("#statut-albert");
+  const url = relais();
+  if (!url) { st.textContent = R.albert ? "Adresse invalide : elle doit commencer par https://." : "Donnez d'abord l'adresse du relais."; return; }
+  st.textContent = "Question envoyée à Albert…";
+  try {
+    const r = await demander(url, {
+      parametre: "b", equation: "dC/dt = r C - b C^2", brique: { nom: "Consommation", symbole: "C" },
+      briques: [{ nom: "Consommation", symbole: "C", type: "variable", initiale: 1, equation: "dC/dt = r C - b C^2" }],
+    });
+    st.textContent = `Albert répond : b, « ${r.label} », valeur ${r.value} (plage ${r.min} à ${r.max}).`;
+  } catch (e) {
+    st.textContent = `Échec : ${e.name === "AbortError" ? "pas de réponse en 15 s" : e.message}. Vérifiez l'adresse, la clé (ALBERT_KEY) et ORIGINES dans le relais.`;
+  }
+});
 
 afficher();

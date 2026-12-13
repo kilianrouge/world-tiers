@@ -22,14 +22,15 @@ export function lireAides(search) {
   return Object.fromEntries(AIDES.map((a) => [a.id, actives ? actives.has(a.id) : a.defaut]));
 }
 
-/** Le lien élève : mode imposé (ou au choix), étape de départ, aides actives. */
-export function lienEleve(base, { mode = null, etape = 1, aides = {} } = {}) {
+/** Le lien élève : mode imposé (ou au choix), étape de départ, aides actives, relais Albert. */
+export function lienEleve(base, { mode = null, etape = 1, aides = {}, albert = "" } = {}) {
   const p = new URLSearchParams();
   if (MODES[mode]) p.set("mode", mode);
   if (mode !== "libre" && etape > 1) p.set("etape", String(etape));
   const actives = AIDES.filter((a) => aides[a.id] ?? a.defaut).map((a) => a.id);
   // les aides par défaut n'ont pas besoin d'être écrites
   if (AIDES.some((a) => (aides[a.id] ?? a.defaut) !== a.defaut)) p.set("aides", actives.join(","));
+  if (albert) p.set("albert", albert);
   const s = p.toString().replace(/%2C/g, ",");
   return s ? `${base}?${s}` : base;
 }

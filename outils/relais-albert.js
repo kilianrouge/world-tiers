@@ -1,0 +1,111 @@
+// Relais Albert pour World⅓ : un Cloudflare Worker (gratuit) qui garde la clé de l'enseignant.
+//
+// Pourquoi un relais : l'API Albert n'accepte pas les appels directs d'une page web (pas de CORS),
+// et une clé écrite dans la page serait lisible par tous les élèves.
+// Le relais n'est pas un accès libre à Albert : il n'accepte que des questions de calibrage
+// (champs courts, vérifiés), écrit lui-même la consigne, et ne renvoie que { label, value, min, max, pct }.
+//
+// Mise en place (une fois) :
+//   1. dash.cloudflare.com → Workers & Pages → Créer → Worker ; coller ce fichier ; déployer.
+//   2. Réglages du Worker → Variables :
+//        ALBERT_KEY  (secret)  la clé de l'API Albert
+//        ORIGINES    (texte, facultatif)  sites autorisés, séparés par des virgules
+//                    par défaut : https://kilianrouge.github.io,http://127.0.0.1:8737
+//        MODELE      (texte, facultatif)  par défaut : albert-large
+//   3. Copier l'adresse du Worker (https://….workers.dev) dans la page enseignant, rubrique Albert.
+//
+// Tester sans navigateur :
+//   curl -X POST https://….workers.dev -H 'Origin: https://kilianrouge.github.io' \
+//     -H 'content-type: application/json' -d '{"parametre":"b","equation":"dC/dt = r C - b C^2","briques":[]}'
+
+const API = "https://albert.api.etalab.gouv.fr/v1/chat/completions";
+const PAR_MINUTE = 30; // questions par adresse IP et par minute (au mieux : compteur propre à chaque instance)
+const vus = new Map();
+
+const court = (s, n = 200) => String(s ?? "").replace(/[\u0000-\u001f]/g, " ").slice(0, n);
+
+function consigne(q) {
+  const briques = (Array.isArray(q.briques) ? q.briques : []).slice(0, 12).map((b) =>
+    `- ${court(b.nom, 40)} (${court(b.symbole, 12)}, ${court(b.type, 24)}${b.initiale != null ? `, valeur initiale ${Number(b.initiale)}` : ""})` +
+    (b.equation ? ` : ${court(b.equation)}` : "")).join("\n");
+  const p = q.proposition ?? {};
+  return [
+    "Tu aides des étudiants de master qui construisent un petit modèle de dynamique des systèmes",
+    "(ressource et consommation, unités stylisées, temps en années, simulation sur 200 ans).",
+    `Le paramètre « ${court(q.parametre, 20)} » apparaît dans l'équation : ${court(q.equation)}`,
+    "Les briques du modèle :",
+    briques || "(aucune)",
+    p.label ? `Proposition automatique, peut-être fausse : « ${court(p.label, 90)} », valeur ${Number(p.value)}, plage [${Number(p.min)} ; ${Number(p.max)}].` : "",
+    "Donne : une légende courte en français qui dit le rôle du paramètre à sa place dans l'équation",
+    "(au plus 8 mots, suivie entre parenthèses du nom en minuscules de la brique concernée),",
+    "une valeur par défaut qui donne une dynamique lisible avec les valeurs initiales indiquées,",
+    "et une plage de curseur [min ; max] qui contient la valeur.",
+    "pct vaut true si c'est un taux annuel ou une part (affiché en %).",
+    'Réponds uniquement par un objet JSON : {"label": "...", "value": 0, "min": 0, "max": 0, "pct": false}',
+  ].filter(Boolean).join("\n");
+}
+
+function lireJson(texte) {
+  const m = String(texte).match(/\{[\s\S]*\}/);
+  if (!m) return null;
+  try { return JSON.parse(m[0]); } catch { return null; }
+}
+
+function propre(r) {
+  if (!r) return null;
+  const label = court(r.label, 90).replace(/[<>]/g, "").trim();
+  const [value, min, max] = [r.value, r.min, r.max].map(Number);
+  if (!label || ![value, min, max].every(isFinite) || min > value || value > max || min === max) return null;
+  return { label, value, min, max, pct: !!r.pct };
+}
+
+export default {
+  async fetch(req, env) {
+    const origines = (env.ORIGINES ?? "https://kilianrouge.github.io,http://127.0.0.1:8737").split(",").map((s) => s.trim());
+    const origine = req.headers.get("Origin") ?? "";
+    const permise = origines.includes(origine);
+    const entetes = {
+      "Access-Control-Allow-Origin": permise ? origine : origines[0],
+      "Access-Control-Allow-Methods": "POST, OPTIONS",
+      "Access-Control-Allow-Headers": "content-type",
+      "Vary": "Origin",
+      "content-type": "application/json",
+    };
+    const repondre = (corps, statut = 200) => new Response(JSON.stringify(corps), { status: statut, headers: entetes });
+
+    if (req.method === "OPTIONS") return new Response(null, { status: permise ? 204 : 403, headers: entetes });
+    if (!permise) return repondre({ erreur: "origine non autorisée" }, 403);
+    if (req.method !== "POST") return repondre({ erreur: "POST seulement" }, 405);
+    if (!env.ALBERT_KEY) return repondre({ erreur: "clé Albert absente (variable ALBERT_KEY)" }, 500);
+
+    // limite de débit, au mieux
+    const ip = req.headers.get("CF-Connecting-IP") ?? "?";
+    const now = Date.now(), t = (vus.get(ip) ?? []).filter((x) => now - x < 60000);
+    if (t.length >= PAR_MINUTE) return repondre({ erreur: "trop de questions, réessayez dans une minute" }, 429);
+    vus.set(ip, [...t, now]);
+
+    const brut = await req.text();
+    if (brut.length > 8000) return repondre({ erreur: "question trop longue" }, 413);
+    let q;
+    try { q = JSON.parse(brut); } catch { return repondre({ erreur: "JSON invalide" }, 400); }
+    if (!q?.parametre || !q?.equation) return repondre({ erreur: "parametre et equation requis" }, 400);
+
+    const rep = await fetch(API, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${env.ALBERT_KEY}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        model: env.MODELE ?? "albert-large",
+        temperature: 0.2,
+        max_tokens: 300,
+        messages: [
+          { role: "system", content: "Tu es un modélisateur rigoureux. Tu réponds uniquement en JSON valide." },
+          { role: "user", content: consigne(q) },
+        ],
+      }),
+    });
+    if (!rep.ok) return repondre({ erreur: `Albert a répondu ${rep.status}` }, 502);
+    const donnees = await rep.json();
+    const r = propre(lireJson(donnees?.choices?.[0]?.message?.content));
+    return r ? repondre(r) : repondre({ erreur: "réponse d'Albert inutilisable" }, 502);
+  },
+};

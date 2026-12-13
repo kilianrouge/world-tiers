@@ -25,3 +25,8 @@ test("toutes les aides retirées ; le mode libre n'a pas d'étape", () => {
   assert.equal(lien, `${base}?mode=libre&aides=`);
   assert.deepEqual(lireAides(new URL(lien).search), aucune);
 });
+
+test("le relais Albert voyage dans le lien", () => {
+  const lien = lienEleve(base, { mode: "guide", albert: "https://relais.workers.dev/" });
+  assert.equal(new URL(lien).searchParams.get("albert"), "https://relais.workers.dev/");
+});

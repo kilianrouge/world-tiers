@@ -3,7 +3,9 @@
 import { LIB } from "./library.js";
 import { simulate, addNode, addLink, getNode, getLink, removeNode, removeLink, equations, systemTex, fmtNum,
   initialModel, VERSION, parseNode, setEquation, nodeVocabulary, usedParams, syncParams, polarites, enCouleur,
-  reserves, estEtat, utilise, migrer } from "./model.js";
+  reserves, estEtat, utilise, migrer, paramsDe, valeurInitiale } from "./model.js";
+import { plage } from "./calibrage.js";
+import { lireRelais, question, demander } from "./albert.js";
 import { NOMS_FONCTIONS, surligner, toTex } from "./expr.js";
 import { MISSIONS, evaluer, silhouette } from "./objectifs.js";
 import { lireAides } from "./aides.js";
@@ -28,6 +30,8 @@ const AIDE = lireAides(location.search);
 // sans l'aide « explications », le message dit ce qui ne va pas, pas quelle flèche tracer
 const message = (err) => (err && !AIDE.explications ? err.replace(/ : tracez .*$/, ".") : err);
 const couleur = (x) => (AIDE.couleurs ? enCouleur(x) : x.tex);
+// le relais Albert, s'il est réglé dans le lien (page enseignant) : consulté pour les paramètres incertains
+const RELAIS = lireRelais(location.search);
 
 const S = {
   m: null, sel: null, res: null, ghost: null, err: null, hist: [], fut: [],
@@ -157,6 +161,7 @@ function refresh() {
   $("#btn-annuler").disabled = !S.hist.length;
   $("#btn-retablir").disabled = !S.fut.length;
   save();
+  consulterAlbert();
 }
 
 function select(sel) {
@@ -266,6 +271,46 @@ const cv = createCanvas($("#canvas"), {
   onAddAt: (p) => openAddDialog(p),
   insets,
 });
+
+// ---------- repli sur Albert ----------
+
+// Un paramètre que le calibrage local ne sait pas lire (sur : false) est soumis à Albert, par le relais.
+// La réponse remplace légende, valeur et plage, tant que le paramètre est à la même place et que l'élève
+// n'y a pas touché. Les réponses sont gardées : la même question n'est posée qu'une fois.
+const KEY_ALBERT = "world-tiers:albert:v1";
+const enCours = new Set(), echecs = new Set();
+let albertTimer = null;
+const memoire = () => { try { return JSON.parse(localStorage.getItem(KEY_ALBERT)) ?? {}; } catch { return {}; } };
+function consulterAlbert() {
+  if (!RELAIS) return;
+  clearTimeout(albertTimer);
+  albertTimer = setTimeout(() => {
+    for (const [pid, P] of Object.entries(S.m.params)) {
+      if (!pid.startsWith("p:") || P.sur !== false || P.albert === P.role || P.touche) continue;
+      const q = question(S.m, pid, { paramsDe, estEtat, valeurInitiale });
+      const cle = JSON.stringify([q.equation, q.parametre, P.role]);
+      if (enCours.has(cle) || echecs.has(cle)) continue;
+      const deja = memoire()[cle];
+      if (deja) { appliquerAlbert(pid, P.role, deja, false); continue; }
+      enCours.add(cle);
+      demander(RELAIS, q).then((r) => {
+        try { localStorage.setItem(KEY_ALBERT, JSON.stringify({ ...memoire(), [cle]: r })); } catch { /* rien */ }
+        appliquerAlbert(pid, P.role, r, true);
+      }, () => echecs.add(cle)).finally(() => enCours.delete(cle));
+    }
+  }, 1200);
+}
+function appliquerAlbert(pid, role, r, annoncer) {
+  const P = S.m.params[pid];
+  if (!P || P.role !== role || P.touche) return; // déplacé ou réglé entre-temps
+  Object.assign(P, r, { albert: role });
+  recompute();
+  renderCanvas();
+  renderParams();
+  drawCurrentChart();
+  save();
+  if (annoncer && AIDE.legendes) toast(`Albert : ${P.tex.replace(/[\\{}]/g, "")}, ${P.label.toLowerCase()}.`, 3500);
+}
 
 // ---------- ajout d'une brique ----------
 
@@ -411,8 +456,9 @@ function slider(pid) {
   if (!p) return "";
   const pc = ((p.value - p.min) / (p.max - p.min || 1)) * 100;
   return `<div class="curseur">
-    <label for="p-${pid}"><span class="ctex">${tex(p.tex)}</span><span class="clab">${AIDE.legendes || !pid.startsWith("p:") ? p.label : ""}</span></label>
-    <output>${fmtNum(p.value, p.pct)}</output>
+    <label for="p-${pid}"><span class="ctex">${tex(p.tex)}</span><span class="clab">${AIDE.legendes || !pid.startsWith("p:") ? p.label : ""}${
+      p.albert && AIDE.legendes ? ` <span class="par-albert" title="Légende et plage proposées par Albert">Albert</span>` : ""}</span></label>
+    <button type="button" class="valeur" data-fixer="${pid}" title="Saisir une valeur">${fmtNum(p.value, p.pct)}</button>
     <input id="p-${pid}" type="range" min="${p.min}" max="${p.max}" step="${p.step}" value="${p.value}" data-p="${pid}" style="--p:${pc}%">
   </div>`;
 }
@@ -470,8 +516,7 @@ function editorHtml(n) {
     <div class="saisie-boite${r ? " rendue" : ""}">
       <button type="button" class="eq-rendu" aria-label="Modifier l'équation" title="Cliquer pour modifier">${r}</button>
       <input id="saisie" class="saisie${err ? " invalide" : ""}" value="${esc(n.expr ?? "")}" spellcheck="false" autocomplete="off"
-        aria-label="${estEtat(n) ? `Équation de ${esc(n.nom)}` : `Formule de ${esc(n.nom)}`}" aria-invalid="${!!err}"
-        placeholder="${estEtat(n) ? "ex. r C  ou  r C \\left(1 - \\dfrac{C}{k R}\\right)" : "ex. C/(k R)"}">
+        aria-label="${estEtat(n) ? `Équation de ${esc(n.nom)}` : `Formule de ${esc(n.nom)}`}" aria-invalid="${!!err}">
       <div class="saisie-calque" aria-hidden="true">${calque(n, n.expr ?? "")}</div>
       <ul class="completion" id="completion" role="listbox" hidden></ul>
     </div></div>
@@ -532,6 +577,7 @@ function bindEditor(panel) {
     drawCurrentChart();
     $("#btn-annuler").disabled = false;
     save();
+    consulterAlbert();
   };
   const inserer = (texte) => {
     boite.classList.toggle("rendue", false);
@@ -652,7 +698,45 @@ function toggleParams(v = !S.params) {
 
 // ---------- liaisons ----------
 
+// Saisir une valeur exacte : un clic sur la valeur la rend modifiable (en % pour un taux).
+function fixerValeur(b) {
+  const pid = b.dataset.fixer, p = S.m.params[pid];
+  if (!p) return;
+  const champ = document.createElement("input");
+  champ.className = "valeur-saisie";
+  champ.inputMode = "decimal";
+  champ.setAttribute("aria-label", `Valeur de ${p.tex.replace(/[\\{}]/g, "")}${p.pct ? " (en %)" : ""}`);
+  champ.value = String(Number((p.pct ? p.value * 100 : p.value).toPrecision(6))).replace(".", ",");
+  b.replaceWith(champ);
+  champ.focus();
+  champ.select();
+  let fini = false;
+  const finir = (garder) => {
+    if (fini) return;
+    fini = true;
+    const v = Number(champ.value.replace(/\s/g, "").replace(",", ".").replace(/%$/, "")) / (p.pct ? 100 : 1);
+    if (garder && champ.value.trim() && isFinite(v) && v !== p.value) {
+      snapshot();
+      const n = chartNode();
+      if (n && S.res) S.ghost = Float64Array.from(S.res.series[n.id]);
+      Object.assign(p, plage({ ...p, value: v }), { touche: true });
+      recompute();
+      renderCanvas();
+      drawCurrentChart();
+      $("#btn-annuler").disabled = false;
+      save();
+    }
+    renderParams();
+  };
+  champ.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); finir(true); }
+    else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); finir(false); }
+  });
+  champ.addEventListener("blur", () => finir(true));
+}
+
 function bindSliders(root) {
+  $$("[data-fixer]", root).forEach((b) => b.addEventListener("click", () => fixerValeur(b)));
   $$("input[type=range]", root).forEach((inp) => {
     let touched = false;
     const grab = () => {

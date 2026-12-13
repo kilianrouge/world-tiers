@@ -159,7 +159,8 @@ test("modèle simple : -η C²/R tapé, lu comme un effet de la ressource", () =
   eq(m, "C", "g C - eta C^2/R");
   assert.deepEqual(equations(m, "C"), ["\\frac{dC}{dt} = g\\,C - \\eta\\,\\frac{{C}^{2}}{R}"]);
   assert.equal(m.params["p:g"].label, "Taux de croissance (consommation)");
-  assert.equal(m.params["p:eta"].label, "Effet (ressource → consommation)", "lu à sa place, pas à sa lettre");
+  assert.equal(m.params["p:eta"].label, "Effet de ressource sur consommation", "lu à sa place, pas à sa lettre");
+  assert.equal(m.params["p:eta"].sur, false, "forme composée : calibrage incertain, Albert peut être consulté");
   m.params["p:eta"].value = 1; // la valeur du prototype
   const C = simulate(proto(m)).series.C;
   assert.ok(Math.abs(C[100] - REF.s3.C[0]) < 0.02 && Math.abs(C[200] - REF.s3.C[1]) < 0.03);
@@ -180,9 +181,12 @@ test("paramètres : un nom nouveau en crée un, calibré et légendé ; retiré 
   assert.deepEqual([m.params["p:b"].label, m.params["p:b"].value], ["Taux de régénération (ressource)", 0.08],
     "b à la place d'un taux : le taux de la ressource, quelle que soit la lettre");
   m.params["p:b"].value = 0.02; m.params["p:b"].touche = true;
+  eq(m, "R", "b R (1 - R/R_max) - C");
+  assert.equal(m.params["p:b"].value, 0.02, "même place : réglage de l'élève conservé");
   eq(m, "R", "r R - C");
+  assert.ok(!m.params["p:b"], "retiré dès qu'il ne sert plus, même réglé");
   eq(m, "R", "b R - C");
-  assert.equal(m.params["p:b"].value, 0.02, "réglage de l'élève conservé");
+  assert.equal(m.params["p:b"].value, 0.08, "revenu : calibré à neuf");
   eq(m, "R", "-delta R + gamma + η R + alpha_2");
   assert.equal(err(m, "R"), undefined);
   assert.deepEqual(["delta", "gamma", "eta", "alpha_2"].map((k) => !!m.params[`p:${k}`]), [true, true, true, true]);
@@ -237,13 +241,13 @@ test("brique libre : paramètres calibrés d'après leur place", () => {
   addLink(m, { from: "C", to: "P" });
   addLink(m, { from: "P", to: "P" });
   eq(m, "P", "a_CP C");
-  assert.deepEqual([m.params["p:a_CP"].value, m.params["p:a_CP"].label], [5, "Effet (consommation → pollution)"]);
+  assert.deepEqual([m.params["p:a_CP"].value, m.params["p:a_CP"].label], [1, "Apport par unité de consommation (pollution)"]);
   eq(m, "P", "a_CP C + g_P P");
   assert.equal(m.params["p:g_P"].label, "Taux de régénération (pollution)", "un taux sur un stock");
   eq(m, "P", "a_CP C - delta P");
   assert.equal(m.params["p:delta"].label, "Taux de dépréciation (pollution)");
   assert.deepEqual(equations(m, "P"), ["\\frac{dP}{dt} = a_{CP}\\,C - \\delta\\,P"]);
-  assert.ok(Math.max(...simulate(m).series.P) > 150, "C alimente P");
+  assert.ok(Math.max(...simulate(m).series.P) > 30, "C alimente P");
   const visibles = nodeVocabulary(m, P).filter((v) => !v.cache && !v.discret).map((v) => v.nom);
   assert.deepEqual(visibles, ["P", "P_0", "C", "C_0", "a_CP", "delta"], "la grandeur, ses entrées, les paramètres de l'équation");
 });

@@ -33,7 +33,7 @@ function lire(m, res) {
 }
 
 const fin = (x) => x[x.length - 1];
-const stable = (x) => Math.abs(fin(x) - x[i(150)]) <= 0.05 * Math.abs(fin(x));
+const stable = (x, tol = 0.05) => Math.abs(fin(x) - x[i(150)]) <= tol * Math.abs(fin(x));
 
 /** Le pic de C sans progrès technique (même modèle, A constante). */
 function sansProgres(m) {
@@ -97,7 +97,8 @@ export const MISSIONS = [
     forme: "plateau",
     ensuite: "Et sans ressource renouvelable, le progrès technique peut-il prendre le relais ?",
     test: ({ C, R, boucle, Cmax }) =>
-      !!R && C[0] > 0 && boucle("R") && fin(C) > 0.2 * Cmax && fin(C) > C[0] && stable(C),
+      // avec un taux de croissance modeste (3 %), la consommation s'approche lentement de son niveau : on tolère 25 %
+      !!R && C[0] > 0 && boucle("R") && fin(C) > 0.5 * Cmax && fin(C) > C[0] && stable(C, 0.25),
   },
   {
     id: "progres",

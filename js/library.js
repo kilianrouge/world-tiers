@@ -15,7 +15,7 @@ export const LIB = {
     desc: "Ce que la société consomme chaque année.",
     pos: [210, 40],
     base: { tex: "C_0", label: "Consommation initiale", value: 1, min: 0, max: 5, step: 0.05 },
-    taux: { value: 0.15, max: 0.3 },
+    taux: { value: 0.03, max: 0.1 },
   },
   R: {
     kind: "stock", tex: "R", nom: "Ressource",
