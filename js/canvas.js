@@ -5,8 +5,10 @@
 //     d'une brique, lâcher sur une flèche = rendre son symbole disponible dans le terme.
 // Zoom : pincement, ou Ctrl/Cmd + molette.
 
+import { SIZE, inside, distToPolyline, layout } from "./trace.js";
+
+export { SIZE };
 const NS = "http://www.w3.org/2000/svg";
-export const SIZE = { var: { r: 34 }, stock: { w: 112, h: 64 }, param: { w: 92, h: 36 } };
 const TAP = 6; // px écran
 
 const el = (tag, attrs = {}, parent) => {
@@ -15,49 +17,6 @@ const el = (tag, attrs = {}, parent) => {
   if (parent) parent.appendChild(e);
   return e;
 };
-
-function inside(n, x, y, pad = 0) {
-  const dx = x - n.x, dy = y - n.y;
-  if (n.kind === "var") return Math.hypot(dx, dy) <= SIZE.var.r + pad;
-  const s = SIZE[n.kind];
-  return Math.abs(dx) <= s.w / 2 + pad && Math.abs(dy) <= s.h / 2 + pad;
-}
-
-const quad = (p0, c, p2, t) => [
-  (1 - t) ** 2 * p0[0] + 2 * (1 - t) * t * c[0] + t * t * p2[0],
-  (1 - t) ** 2 * p0[1] + 2 * (1 - t) * t * c[1] + t * t * p2[1],
-];
-const cubic = (p0, c1, c2, p3, t) => {
-  const u = 1 - t;
-  return [
-    u ** 3 * p0[0] + 3 * u * u * t * c1[0] + 3 * u * t * t * c2[0] + t ** 3 * p3[0],
-    u ** 3 * p0[1] + 3 * u * u * t * c1[1] + 3 * u * t * t * c2[1] + t ** 3 * p3[1],
-  ];
-};
-
-// Premier t (en partant de a vers b) où le point sort de la forme du nœud.
-function exitT(fn, n, a, b, pad) {
-  let lo = a, hi = b;
-  for (let i = 0; i < 30; i++) {
-    const mid = (lo + hi) / 2;
-    const [x, y] = fn(mid);
-    if (inside(n, x, y, pad)) lo = mid; else hi = mid;
-  }
-  return (lo + hi) / 2;
-}
-
-function distToPolyline(p, pts) {
-  let best = Infinity;
-  for (let i = 1; i < pts.length; i++) {
-    const [x1, y1] = pts[i - 1], [x2, y2] = pts[i];
-    const dx = x2 - x1, dy = y2 - y1;
-    const L2 = dx * dx + dy * dy || 1;
-    let t = ((p[0] - x1) * dx + (p[1] - y1) * dy) / L2;
-    t = Math.max(0, Math.min(1, t));
-    best = Math.min(best, Math.hypot(p[0] - (x1 + t * dx), p[1] - (y1 + t * dy)));
-  }
-  return best;
-}
 
 // Symbole d'une brique, avec les polices de KaTeX : « R_{max} » → R italique + indice droit.
 function symbol(parent, tex, y, size) {
@@ -131,59 +90,20 @@ export function createCanvas(svg, cb) {
       x0 = y0 = Infinity; x1 = y1 = -Infinity;
       for (const n of model.nodes) {
         x0 = Math.min(x0, n.x - 80); x1 = Math.max(x1, n.x + 80);
-        y0 = Math.min(y0, n.y - (loopOn(n) ? 150 : 60)); y1 = Math.max(y1, n.y + 70);
+        y0 = Math.min(y0, n.y - 60); y1 = Math.max(y1, n.y + 70);
+      }
+      for (const g of Object.values(geom)) {
+        x0 = Math.min(x0, g.box[0] - 20); y0 = Math.min(y0, g.box[1] - 20);
+        x1 = Math.max(x1, g.box[2] + 20); y1 = Math.max(y1, g.box[3] + 20);
       }
     }
     const s = Math.max((x1 - x0) / aw, (y1 - y0) / ah, 1 / 1.15);
     view = { w: W * s, h: H * s, x: (x0 + x1) / 2 - (ins.left + aw / 2) * s, y: (y0 + y1) / 2 - (ins.top + ah / 2) * s };
     applyView();
   }
-  const loopOn = (n) => model.links.some((L) => !L.toLink && L.from === n.id && L.to === n.id);
 
-  // ----- géométrie des flèches -----
-  function computeGeom() {
-    geom = {};
-    const N = Object.fromEntries(model.nodes.map((n) => [n.id, n]));
-    for (const L of model.links) {
-      if (L.toLink) continue;
-      const A = N[L.from], B = N[L.to];
-      let fn;
-      if (L.from === L.to) {
-        const top = A.kind === "var" ? -SIZE.var.r : -SIZE[A.kind].h / 2;
-        const s = [A.x - 24, A.y + top + 6], e = [A.x + 24, A.y + top + 6];
-        const c1 = [A.x - 105, A.y + top - 112], c2 = [A.x + 105, A.y + top - 112];
-        fn = (t) => cubic(s, c1, c2, e, t);
-        const t0 = exitT(fn, A, 0, 0.5, 2), t1 = 1 - exitT((t) => fn(1 - t), A, 0, 0.5, 4);
-        geom[L.id] = sample(fn, t0, t1);
-      } else {
-        const p0 = [A.x, A.y], p2 = [B.x, B.y];
-        const dx = p2[0] - p0[0], dy = p2[1] - p0[1], d = Math.hypot(dx, dy) || 1;
-        const c = [(p0[0] + p2[0]) / 2 - (dy / d) * 0.2 * d, (p0[1] + p2[1]) / 2 + (dx / d) * 0.2 * d];
-        fn = (t) => quad(p0, c, p2, t);
-        const t0 = exitT(fn, A, 0, 1, 2);
-        const t1 = 1 - exitT((t) => fn(1 - t), B, 0, 1, 5);
-        geom[L.id] = sample(fn, t0, t1);
-      }
-    }
-    for (const L of model.links) {
-      if (!L.toLink || !geom[L.toLink]) continue;
-      const A = N[L.from];
-      const target = geom[L.toLink].mid;
-      const p0 = [A.x, A.y];
-      const dx = target[0] - p0[0], dy = target[1] - p0[1], d = Math.hypot(dx, dy) || 1;
-      const p2 = [target[0] - (dx / d) * 9, target[1] - (dy / d) * 9];
-      const c = [(p0[0] + p2[0]) / 2 - (dy / d) * 0.12 * d, (p0[1] + p2[1]) / 2 + (dx / d) * 0.12 * d];
-      const fn = (t) => quad(p0, c, p2, t);
-      geom[L.id] = sample(fn, exitT(fn, A, 0, 1, 3), 1);
-      geom[L.id].target = target;
-    }
-  }
-  function sample(fn, t0, t1, n = 36) {
-    const pts = [];
-    for (let i = 0; i <= n; i++) pts.push(fn(t0 + ((t1 - t0) * i) / n));
-    const d = "M" + pts.map((p) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(" L");
-    return { pts, d, mid: pts[Math.floor(n / 2)] };
-  }
+  // ----- géométrie des flèches : voir trace.js -----
+  function computeGeom() { geom = layout(model); }
 
   // ----- dessin -----
   function nodeShape(n, g, cls, pad = 0) {
@@ -205,19 +125,18 @@ export function createCanvas(svg, cb) {
       const cls = kind === "modulation" ? "mod" : L.sign < 0 ? "neg" : "pos";
       const isSel = sel?.type === "link" && sel.id === L.id;
       const grp = el("g", { class: `link ${cls}${bad.has(L.id) ? " invalide" : ""}${isSel ? " selected" : ""}${hoverTarget === L.id ? " target" : ""}`, "data-link": L.id }, gLinks);
+      // détourage : coupe les traits déjà dessinés, un croisement se lit (pas au bout d'un lien, qui couperait sa flèche)
+      el("path", { d: g.detour ?? g.d, class: "detour" }, grp);
       if (isSel || hoverTarget === L.id) el("path", { d: g.d, class: "halo" }, grp);
       el("path", { d: g.d, class: "stroke", "marker-end": `url(#tip-${isSel ? "sel" : cls})` }, grp);
       el("path", { d: g.d, class: "hit" }, grp);
       if (kind === "modulation") {
+        el("circle", { cx: g.target[0], cy: g.target[1], r: 6.5, class: "mod-detour" }, grp);
         el("circle", { cx: g.target[0], cy: g.target[1], r: 4.5, class: "mod-dot" }, grp);
-      } else {
-        // signe à côté du trait (à l'extérieur de la courbe), pas dessus
-        const n = g.pts.length - 1, i = Math.round(n * (kind === "boucle" ? 0.22 : 0.55));
-        const [x0, y0] = g.pts[i - 1], [x1, y1] = g.pts[i + 1];
-        const d = Math.hypot(x1 - x0, y1 - y0) || 1;
-        const off = kind === "boucle" ? -13 : 13;
-        const bx = g.pts[i][0] + (-(y1 - y0) / d) * off, by = g.pts[i][1] + ((x1 - x0) / d) * off;
-        const t = el("text", { x: bx, y: by + 5.5, "text-anchor": "middle", class: "badge-t" }, grp);
+      } else if (g.signe) {
+        // signe à côté du trait, à l'endroit le plus dégagé (voir trace.js)
+        el("circle", { cx: g.signe[0], cy: g.signe[1], r: 7.5, class: "badge-fond" }, grp);
+        const t = el("text", { x: g.signe[0], y: g.signe[1] + 5.5, "text-anchor": "middle", class: "badge-t" }, grp);
         t.textContent = L.sign < 0 ? "−" : "+";
       }
     }

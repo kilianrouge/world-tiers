@@ -119,6 +119,9 @@ h1, h2, h3, p { margin: 0; }
 .node.selected .nom { fill: var(--texte); }
 
 .link .stroke { fill: none; stroke-width: 1.6; stroke-linecap: round; }
+/* détourage couleur du fond : là où deux traits se croisent, celui du dessus coupe l'autre */
+.link .detour { fill: none; stroke: var(--scene); stroke-width: 6; stroke-linecap: butt; }
+.link .mod-detour, .link .badge-fond { fill: var(--scene); }
 .link.pos .stroke { stroke: #46585C; }
 .link.neg .stroke { stroke: var(--brique); }
 .link.mod .stroke { stroke: var(--ocre); stroke-dasharray: 4 4; stroke-width: 1.5; }
