@@ -96,3 +96,9 @@ Modèle visé (Hubbert de base) : dC/dt = r C (1 − C/(k A R)), dR/dt = −C/A 
 
 Deux étoiles restent à découvrir sans consigne (croître sans fin sur une ressource épuisable ; laisser une bonne part du stock en terre).
 L'enseignant peut faire commencer à une étape : `?etape=5`.
+
+## Mise à jour du site
+
+index.html charge chaque fichier avec un numéro de version (empreinte du contenu), pour qu'un navigateur
+ne garde jamais un ancien fichier en cache à côté des nouveaux. Après toute modification de `js/` ou `css/` :
+`node outils/version.mjs` (un test échoue tant que ce n'est pas fait).
