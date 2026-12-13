@@ -227,7 +227,7 @@ function renderMission() {
   $("[data-suivante]", box)?.addEventListener("click", () => aller(suivante));
   $("[data-indice]", box)?.addEventListener("click", () => { indiceVu = M.id; renderMission(); });
   $("[data-revenir]", box)?.addEventListener("click", () => { revenir(); sauverParcours(); refresh(); cv.recenter(); });
-  $("[data-recommencer]", box)?.addEventListener("click", () => { P.faits = []; aller(v[0] ?? 0); });
+  $("[data-recommencer]", box)?.addEventListener("click", () => recommencer(false));
 }
 
 function refresh() {
@@ -567,7 +567,7 @@ function openAddDialog(at = null, inter = false) {
     ${sug.length ? `<div class="suggestions"><span class="etiquette">Bibliothèque</span>${sug.map((k) =>
       `<button type="button" class="puce" data-sug="${k}">${tex(LIB[k].tex)}<span>${LIB[k].nom}</span></button>`).join("")}</div>` : ""}
     <div class="champs">
-      <label class="champ"><span class="etiquette">Nom</span><input name="nom" required placeholder="${inter ? "ex. Pression sur la ressource" : "ex. Pollution"}"></label>
+      <label class="champ"><span class="etiquette">Nom</span><input name="nom" required placeholder="${inter ? "ex. Pression sur la ressource" : "ex. Population"}"></label>
       <label class="champ champ-sym"><span class="etiquette">Symbole</span>
         <span class="sym-saisie"><input name="tex" required placeholder="ex. P, Pop, η" spellcheck="false"><span class="apercu" aria-hidden="true"></span></span></label>
     </div>
@@ -829,7 +829,9 @@ function bindEditor(panel) {
     liste.hidden = true;
     appliquer();
   };
-  inp.addEventListener("input", () => { choix = 0; montrer(); appliquer(); });
+  // navigue : l'élève a choisi une proposition avec les flèches ; sinon Entrée valide un nom déjà complet (« g C » reste « g C »)
+  let navigue = false;
+  inp.addEventListener("input", () => { choix = 0; navigue = false; montrer(); appliquer(); });
   inp.addEventListener("scroll", caler);
   inp.addEventListener("keyup", caler);
   inp.addEventListener("blur", () => setTimeout(() => {
@@ -837,10 +839,15 @@ function bindEditor(panel) {
     if (document.activeElement !== inp) enForme();
   }, 100));
   inp.addEventListener("keydown", (e) => {
-    if (liste.hidden) { if (e.key === "Enter") { e.preventDefault(); inp.blur(); } return; }
+    const complet = () => { const w = motCourant(); return voc.some((v) => v.nom === w || v.alias.includes(w)); };
+    if (liste.hidden || (e.key === "Enter" && !navigue && complet())) {
+      if (e.key === "Enter") { e.preventDefault(); liste.hidden = true; inp.blur(); }
+      return;
+    }
     const p = propositions();
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
+      navigue = true;
       choix = (choix + (e.key === "ArrowDown" ? 1 : p.length - 1)) % p.length;
       montrer();
     } else if ((e.key === "Enter" || e.key === "Tab") && p[choix]) { e.preventDefault(); accepter(p[choix]); }
@@ -1051,14 +1058,21 @@ $("#btn-partager").addEventListener("click", () => {
     () => toast("Lien copié : il contient tout le modèle."),
     () => window.prompt("Copiez ce lien pour partager le modèle :", url));
 });
-$("#btn-effacer").addEventListener("click", () => {
-  if (!confirm("Repartir de la consommation seule ? (Annuler reste possible.)")) return;
+// Recommencer : la consommation seule et, en mode guidé, l'étape 1 (première étape visible), rien de franchi
+function recommencer(demander = true) {
+  const guide = parcoursVisible();
+  if (demander && !confirm(guide ? "Recommencer à l'étape 1, avec la consommation seule ? (Annuler rend le modèle.)"
+    : "Repartir de la consommation seule ? (Annuler reste possible.)")) return;
   snapshot();
   S.m = initialModel();
-  S.sel = null; S.ghost = null;
+  S.sel = null; S.ghost = null; S.res = null;
+  S.parcours.faits = [];
+  S.parcours.n = visibles()[0] ?? 0;
+  sauverParcours();
   refresh();
   cv.recenter();
-});
+}
+$("#btn-effacer").addEventListener("click", () => recommencer());
 $("#btn-centrer").addEventListener("click", () => cv.recenter());
 $("#btn-zoom-plus").addEventListener("click", () => cv.zoom(1 / 1.25));
 $("#btn-zoom-moins").addEventListener("click", () => cv.zoom(1.25));

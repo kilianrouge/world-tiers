@@ -156,8 +156,7 @@ la même question n'est posée qu'une fois. Sans relais, ou si Albert ne répond
 En mode guidé, une carte propose une suite d'étapes, validées automatiquement sur les courbes simulées
 (`js/objectifs.js`). Chaque étape décrit un comportement à obtenir, jamais l'équation à écrire ;
 selon les aides, l'élève voit aussi la silhouette de la courbe visée et un indice (le geste à essayer).
-Modèle visé (Hubbert de base) : dC/dt = r C (1 − C/(k A R)), dR/dt = −C/A + régénération, dA/dt = a A ;
-prolongé par la pollution : dM/dt = e C − d M, qui freine la consommation.
+Modèle visé (Hubbert de base) : dC/dt = r C (1 − C/(k A R)), dR/dt = −C/A + régénération, dA/dt = a A.
 
 1. Faire croître la consommation (boucle sur C, dC/dt = `r C`)
 2. Puiser dans une ressource (C → R, dR/dt = `-C`)
@@ -167,8 +166,6 @@ prolongé par la pollution : dM/dt = e C − d M, qui freine la consommation.
 6. Ajouter le progrès technique, ressource non renouvelable (efficacité A et sa boucle : capacité `k A R`, ressource
    utilisée `C/A` ; le pic recule. Le progrès vaut 1 %/an : à 3 %, comme la consommation, il n'y a plus de pic)
 7. Nommer la pression sur la ressource (variable intermédiaire P = `C/(k A R)`, utilisée par C : `r C (1 - P)`)
-8. Accumuler la pollution (C → M, boucle sur M, dM/dt = `e C - d M`) : la pollution culmine après la consommation
-9. Faire peser la pollution (M → C, `r C (1 - P - M/M_s)`) : la consommation plafonne bien plus bas
 
 L'enseignant choisit l'étape de départ sur la page enseignant (ou `?etape=5` dans le lien).
 

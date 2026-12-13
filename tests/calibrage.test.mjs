@@ -80,13 +80,3 @@ test("C/kR se lit comme à la main : C/(k R) ; un espace sépare", () => {
   assert.deepEqual(lire("r C (1 - C/k R)", "k")[0], "Niveau de saturation (consommation)", "un espace sépare : (C/k) R");
 });
 
-test("pollution : apport, absorption, seuil et effet sur la consommation", async () => {
-  const { modeleEtape } = await import("../js/etapes.js");
-  const m = modeleEtape(8, true);
-  const P = (pid) => [m.params[pid].label, m.params[pid].value];
-  assert.deepEqual(P("p:e"), ["Apport par unité de consommation (pollution)", 1]);
-  assert.deepEqual(P("p:d"), ["Taux d'absorption (pollution)", 0.05]);
-  assert.deepEqual(P("p:M_s"), ["Seuil de pollution (consommation)", 200], "M_s se lit au niveau de référence de la pollution");
-  eq(m, "C", "r C (1 - P) - b M C");
-  assert.deepEqual(P("p:b"), ["Effet de pollution sur consommation", 0.00015], "b M annule r quand M atteint 200");
-});
