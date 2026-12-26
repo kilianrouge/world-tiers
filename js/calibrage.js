@@ -11,10 +11,14 @@
 //   duree     X/p, seul facteur      délai, temps caractéristique
 //   apport    p seul                 apport ou prélèvement constant
 //   seuil     (1 − p/X)              niveau de X en dessous duquel le terme s'inverse
+//   dose      p × S, S/p…, S^p       ce qui accompagne un stock dans la formule d'une autre brique (e S, e S/m, K^alpha) :
+//                                    lu dans la bibliothèque (part, minimum, exposant)
+//   reste     (1 − p) × X            la part gardée une fois p retiré
 //   frein     − p X², − X²/p …       un terme négatif plus que proportionnel à X, dans l'équation de X : p règle
 //                                    le niveau où X se stabilise (là où le mettrait la forme canonique)
 // Sinon : la valeur qui donne au terme, au départ, une ampleur de 5 % par an de sa cible.
 //
+// fixe : la valeur vient de la bibliothèque (le modèle visé) ; Albert peut préciser la légende et la plage, pas la valeur.
 // Chaque calibrage dit s'il est sûr (sur : true) : une forme reconnue, dont la légende et la valeur ont un sens.
 // Sinon (effet d'une autre brique dans un terme composé, forme inconnue), l'app peut demander à Albert (albert.js).
 
@@ -76,6 +80,60 @@ function facteurs(e, den = false, out = []) {
   else if (e.t === "neg") facteurs(e.a, den, out);
   else out.push({ e, den });
   return out;
+}
+
+/** Les produits (au plus profond) dont pid est un facteur direct : [{ F, ici }]. */
+function produitsDe(e, pid, out = []) {
+  e = nu(e);
+  if (!e || !contient(e, pid)) return out;
+  if (e.t === "mul" || e.t === "div") {
+    const F = facteurs(e), ici = F.find((f) => estP(f.e, pid));
+    if (ici) out.push({ F, ici });
+    for (const f of F) if (f !== ici) produitsDe(f.e, pid, out);
+    return out;
+  }
+  for (const x of [e.a, e.b, ...(e.args ?? [])]) if (x) produitsDe(x, pid, out);
+  return out;
+}
+/** Les puissances dont l'exposant est exactement pid : la grandeur élevée. */
+function elevees(e, pid, out = []) {
+  e = nu(e);
+  if (!e) return out;
+  if (e.t === "pow" && estP(e.b, pid)) out.push(...etats(e.a));
+  for (const x of [e.a, e.b, ...(e.args ?? [])]) if (x) elevees(x, pid, out);
+  return out;
+}
+/** Ce que pid règle à côté d'un stock dans la formule d'une autre brique : { quoi, X } (voir la bibliothèque), ou null. */
+function dose(e, pid, B, noeuds) {
+  for (const X of elevees(e, pid)) if (X !== B.id && noeuds[X]?.exposant) return { quoi: "exposant", X };
+  for (const { F, ici } of produitsDe(e, pid)) {
+    const X = F.filter((f) => !f.den && nu(f.e).t === "sym").map((f) => nu(f.e).ref?.id).find((x) => x && x !== B.id && (noeuds[x]?.part || noeuds[x]?.minimum));
+    if (!X) continue;
+    if (!ici.den && noeuds[X].part) return { quoi: "part", X };
+    if (ici.den && F.length === 2 && noeuds[X].delai) return { quoi: "delai", X };
+    if (ici.den && noeuds[X].minimum) return { quoi: "minimum", X };
+  }
+  return null;
+}
+/** (a + b P) X dans l'équation de X : pid est l'un des morceaux de son taux. Renvoie les grandeurs qui l'accompagnent, ou null. */
+function morceauDeTaux(e, pid, id) {
+  for (const { e: T, s } of termes(e)) {
+    if (s < 0 || !contient(T, pid)) continue;
+    const F = facteurs(T);
+    if (!F.some((f) => !f.den && nu(f.e).t === "sym" && nu(f.e).ref?.id === id)) continue;
+    const somme = F.find((f) => !f.den && nu(f.e).t === "add" && contient(f.e, pid));
+    if (!somme) continue;
+    const t = termes(somme.e).find((x) => contient(x.e, pid)), G = facteurs(t.e);
+    if (t.s > 0 && G.some((f) => !f.den && estP(f.e, pid)) && G.every((f) => !f.den)) return etats(t.e);
+  }
+  return null;
+}
+/** (1 − p) × X : pid est-il la part retirée ? */
+function retire(e, pid) {
+  e = nu(e);
+  if (!e || !contient(e, pid)) return false;
+  if (e.t === "sub" && nu(e.a).t === "num" && nu(e.a).v === 1 && estP(e.b, pid)) return true;
+  return e.t === "mul" && (retire(e.a, pid) || retire(e.b, pid));
 }
 
 /** Le rôle de pid dans le terme e, ou null. */
@@ -173,7 +231,17 @@ export function calibrate(ctx) {
   const source = R?.r === "taux" && !propre ? [...R.direct, ...R.X].find((x) => x !== B.id) ?? null : null;
   const signature = R ? [R.r, R.s ?? "", propre ? "propre" : source ?? "", R.X && !Array.isArray(R.X) ? R.X : "",
     (R.Y ?? []).join("·"), B.id].join("|") : "ampleur";
-  const fin = (o) => plage({ pct: false, sur: true, ...o, role: signature });
+  const fin = (o) => plage({ pct: false, sur: true, role: signature, ...o });
+
+  // e S, e S/m, K^alpha dans la formule d'une variable : le stock dit ce que règle le paramètre
+  const D = inter && e ? dose(e, pid, B, noeuds) : null;
+  if (D) return plage({ pct: false, sur: true, ...noeuds[D.X][D.quoi], fixe: true, role: ["dose", D.quoi, D.X, B.id].join("|") });
+  if (inter && e && retire(e, pid)) return plage({ sur: true, value: 0.25, min: 0, max: 1, step: 0.01, pct: true,
+    label: `Part retirée (${cible})`, role: `reste||${B.id}` });
+
+  const M = !inter && e && B.taux ? morceauDeTaux(e, pid, B.id) : null;
+  if (M && !M.length) return fin({ min: 0, step: 0.001, pct: true, ...B.taux, fixe: true, label: B.taux.label ?? labelTaux(B, cible), role: `morceau||${B.id}` });
+  if (M && B.induit) return fin({ ...B.induit, fixe: true, role: `morceau|induit|${B.id}` });
 
   const frein = !inter && e && val?.length !== undefined ? freinage(ctx, ref) : null;
   // la valeur a un sens (le niveau de stabilisation) ; la légende reste générale : Albert peut la préciser
@@ -182,13 +250,14 @@ export function calibrate(ctx) {
 
   // le capital : s C dans dK/dt (épargne) ; une variable calculée : son coefficient (c_0 R_0/R)
   if (B.apport && R?.r === "taux" && !inter && !propre && R.s > 0 && source && noeuds[source]?.kind === "var")
-    return fin({ ...B.apport });
-  if (B.coef && inter && R?.r === "taux" && R.s > 0) return fin({ ...B.coef });
+    return fin({ ...B.apport, fixe: true });
+  if (B.coef && inter && R?.r === "taux" && R.s > 0) return fin({ ...B.coef, fixe: true });
   if (propre) {
     // b C² : pas un taux, une forme à interpréter
     const sur = !R.puissance.includes(B.id);
     // g C R : le taux porte sur un terme où une autre grandeur multiplie ; au départ, le terme vaut le taux propre (3 % de C)
     const facteursAutres = R.direct.filter((x) => x !== B.id);
+    if (R.s > 0 && facteursAutres.length && B.induit) return fin({ ...B.induit, fixe: true, role: `${signature}|induit` });
     if (R.s > 0 && facteursAutres.length && val) {
       const T = termes(e).find((x) => contient(x.e, pid))?.e, t1 = T ? Math.abs(val(T)(1)) : NaN;
       if (isFinite(t1) && t1 > 0) {
@@ -197,7 +266,7 @@ export function calibrate(ctx) {
           label: B.taux?.label ?? labelTaux(B, cible) });
       }
     }
-    if (R.s > 0 && B.taux) return fin({ min: 0, step: 0.001, pct: true, ...B.taux, label: B.taux.label ?? labelTaux(B, cible), sur });
+    if (R.s > 0 && B.taux) return fin({ min: 0, step: 0.001, pct: true, ...B.taux, fixe: sur, label: B.taux.label ?? labelTaux(B, cible), sur });
     // − b M C dans dC/dt : l'effet d'une autre grandeur, qui annule la croissance quand elle atteint son niveau de référence
     const autres = R.X.filter((x) => x !== B.id);
     if (R.s < 0 && autres.length) {
@@ -205,7 +274,7 @@ export function calibrate(ctx) {
       return fin({ value, min: 0, max: rond(4 * value), step: rond(value / 100), sur,
         label: `Effet de ${autres.map(nomDe).join(" × ")} sur ${cible}` });
     }
-    if (R.s < 0 && B.perte) return fin({ min: 0, step: 0.001, pct: true, ...B.perte, sur });
+    if (R.s < 0 && B.perte) return fin({ min: 0, step: 0.001, pct: true, ...B.perte, fixe: sur, sur });
     // une perte propre (− d C) : un tiers du taux propre de la brique, pour qu'elle ne fige pas sa croissance
     const value = R.s < 0 && B.taux ? deuxChiffres(B.taux.value / 3) : 0.03;
     return fin({ value, min: 0, max: 0.1, step: 0.001, pct: true, sur,
@@ -218,7 +287,7 @@ export function calibrate(ctx) {
   }
   // X/v, X une brique qui a un rapport propre (le coefficient de capital K/v) : dans toute autre équation que la sienne
   if ((R?.r === "plafond" || R?.r === "echelle" || R?.r === "rapport") && R.X !== B.id && noeuds[R.X]?.rapport)
-    return fin({ ...noeuds[R.X].rapport });
+    return fin({ ...noeuds[R.X].rapport, fixe: true });
   if (R?.r === "rapport") {
     const value = deuxChiffres(ref(R.X) / (Math.abs(B.x0) || 1));
     return fin({ value, min: 0, max: rond(4 * value), step: rond(value / 100), label: `Rapport ${nomDe(R.X)} / ${cible}` });

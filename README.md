@@ -126,12 +126,13 @@ Tout nom nouveau tapé dans une équation (une lettre ou un mot grec, avec un in
 devient un paramètre, ajouté à la barre des curseurs avec une valeur, une plage et une légende déduites de sa
 **place dans l'équation**, jamais de sa lettre (`js/calibrage.js`) :
 - facteur de la grandeur elle-même, `p C` dans dC/dt : taux de croissance (variable), de régénération (stock),
-  de dépréciation (`-p R`, 3 %), au taux propre de la brique (C : 3 %, R : 8 %, A : 3 %) ;
+  de dépréciation (`-p R`, 3 %), au taux propre de la brique (C : 15 %, S : 8 %, A : 1 %) ;
 - `-p C` dans dR/dt (un flux qui vide un stock) : prélèvement par unité de consommation, 1 ;
 - `X/p` dans un frein `(1 - X/p)`, ou `(p - X)` : capacité du milieu (stock, = sa valeur intacte) ou niveau de saturation (variable, 30 ×) ;
 - `X/(p Y)` dans un frein, ou formule d'une intermédiaire : part du stock extractible chaque année (5 % pour C et R) ;
 - `X/(X + p)` : seuil de demi-saturation ; `X^p` : élasticité ; `X/p` seul : délai ; `p` seul : apport constant ;
 - ailleurs, `X/p` ou `p/X` (`exp(-c/R)`, `-C/(e A)`) : une échelle, à la valeur de X ;
+- à côté d'un stock dans la formule d'une autre brique (`e S`, `e S/m`, `K^alpha`) : la valeur du modèle visé ;
 - sinon : la valeur qui donne au terme qui contient p, au départ, une ampleur de 5 % par an de la grandeur.
 
 La plage contient toujours la valeur. Les formes reconnues sont dites sûres, les autres (`b C^2`, effet d'une brique
@@ -147,7 +148,7 @@ n'utilise plus quitte la barre, même réglé (sauf pendant la frappe d'une équ
 
 Pour chaque paramètre nouveau, World⅓ demande à Albert (l'IA de l'État) une légende, une valeur et une plage.
 L'estimation locale s'affiche aussitôt et lui sert de proposition (dite sûre ou non) ; pour une forme reconnue,
-une valeur d'Albert à plus d'un facteur 10 de la valeur locale est écartée (sa légende et sa plage restent).
+une valeur d'Albert à plus d'un facteur 10 de la valeur locale est écartée (sa légende et sa plage restent) ; celles du modèle visé ne changent jamais.
 Trois questions au plus sont en cours à la fois.
 L'API Albert n'accepte pas les appels directs d'une page web, et une clé écrite dans la page serait lisible
 par les élèves : on passe par un relais, `serveur/albert.js`, servi par le serveur de la classe à `/albert`, qui garde
@@ -160,28 +161,47 @@ la même question n'est posée qu'une fois par navigateur, et le relais garde 30
 
 ## Parcours (mode guidé)
 
-En mode guidé, une carte propose une suite d'étapes, validées automatiquement sur les courbes simulées
-(`js/objectifs.js`). Chaque étape décrit un comportement à obtenir, jamais l'équation à écrire ;
-selon les aides, l'élève voit aussi la silhouette de la courbe visée et un indice (le geste à essayer).
-Modèle visé (Hubbert de base) : dC/dt = r C (1 − C/(k A R)), dR/dt = −C/A + régénération, dA/dt = a A.
+En mode guidé, une carte propose 18 étapes, un geste chacune, validées sur les courbes simulées et non sur le texte des
+équations (`js/objectifs.js`) : plusieurs écritures conviennent (`tests/parcours.test.mjs` liste celles qui sont acceptées
+et les contresens refusés). Quand le pas est difficile, la consigne pose la question qui y mène ; les indices, si
+l'enseignant les active, se donnent un par un, du plus vague au plus précis.
 
-1. Faire croître la consommation (boucle sur C, dC/dt = `r C`)
-2. Puiser dans une ressource (C → R, dR/dt = `-C`)
-3. Faire culminer la consommation : pic puis déclin sous la moitié du maximum (R → C, dC/dt = `r C (1 - C/(k R))`)
-4. Rendre la ressource renouvelable (boucle sur R ; vérifiée sans consommation et ressource entamée, quels que soient les réglages : `g R - C` s'emballe, l'élève introduit `R_max`)
-5. Stabiliser la consommation (C₀ = 1, R₀ = R_max)
-6. Ajouter le progrès technique, ressource non renouvelable (efficacité A et sa boucle : capacité `k A R`, ressource
-   utilisée `C/A` ; le pic recule. Le progrès vaut 1 %/an : à 3 %, comme la consommation, il n'y a plus de pic)
-7. Nommer la pression sur la ressource (variable intermédiaire P = `C/(k A R)`, utilisée par C : `r C (1 - P)`)
+Modèle visé :
 
-Puis les briques économiques (le prix, le capital, le coût d'extraction, la substitution) :
+```
+dY/dt = r Y (1 - P)          P = Y/Q         I = i Y         C = Y - I
+Q = min(A K^alpha (e S)^(1 - alpha), e S/m)  R = P e S
+dS/dt = g (S_0 - S) - R      dK/dt = I - delta K             dA/dt = beta P A
+```
 
-8. Faire monter le prix (p = `R_0/R`, p → C : `r C (1 - P) - e (p - 1) C`) : la demande ralentit, la ressource dure plus longtemps
-9. Produire avec du capital (dK/dt = `s C - d K`, C rejoint `min(K/v, k A R)` en T années) : la croissance vient
-   de l'épargne ; capital figé, plus de croissance
-10. Faire payer l'extraction (c_R = `c_0 R_0/R`, l'épargne porte sur `s C/(1 + c_R)`) : la ressource s'épuise moins vite
-11. Substituer à la ressource (p → R : `-C/(A p^sigma)`, et `k A R p^sigma` dans la limite de production) : la
-    ressource utilisée par unité produite baisse quand le prix monte
+r = 15 %, e = 5 %, i = 25 %, delta = 5 %, alpha = 0,6, beta = 3 %, m = 0,3 ; S₀ = 1000, Y₀ = 1, K₀ = 5, A₀ = 1.
+
+| # | Étape | Ce que l'élève écrit |
+|---|---|---|
+| 1 | Faire croître la consommation | dC/dt = `b` |
+| 2 | Croître d'un même pourcentage | dC/dt = `r C` |
+| 3 | Puiser dans une ressource | dS/dt = `-C` |
+| 4 | Mesurer ce que l'on peut produire | Q = `e S` |
+| 5 | Mesurer la pression | P = `C/Q` |
+| 6 | Freiner quand la pression monte | dC/dt = `r C (1 - P)` |
+| 7 | Laisser la ressource se renouveler | dS/dt = `g S - C` |
+| 8 | Donner un maximum à la ressource | dS/dt = `g (S_0 - S) - C` (ou la logistique) |
+| 9 | Trouver trois avenirs possibles | rien : le curseur g |
+| 10 | Faire plus avec moins | dA/dt = `a A`, R = `C/A`, R remplace C dans dS/dt |
+| 11 | Produire plus avec la même ressource | Q = `A e S` |
+| 12 | Mettre une part de côté | C devient Y toute seule ; I = `i Y`, C = `Y - I` |
+| 13 | Accumuler du capital | dK/dt = `I - delta K` |
+| 14 | Relier l'extraction à la pression | R = `P e S` |
+| 15 | Remplacer la ressource par des machines | Q = `A K^alpha (e S)^(1 - alpha)` (formule donnée) |
+| 16 | Innover sous la contrainte | dA/dt = `beta P A` |
+| 17 | Exiger un minimum de ressource | Q = `min(…, e S/m)` |
+| 18 | Choisir son avenir | rien : les curseurs g, beta, alpha, m |
+
+- Étapes 9 et 18 : la carte retient chaque avenir retrouvé, là où l'élève relâche le curseur.
+- Étape 10 à 17 : le récit suppose une ressource qui ne se renouvelle plus (g = 0) ; les critères acceptent tout g.
+- a = 1 % et non 3 % : sous (1 − alpha) e = 2 %, la substitution seule repousse la chute sans l'éviter (étape 15) ;
+  c'est l'innovation (beta = 3 %) qui fait durer la croissance (étape 16), jusqu'au minimum de ressource (étape 17).
+- Les valeurs du modèle visé viennent de `js/library.js` : Albert en précise la légende et la plage, jamais la valeur.
 
 L'enseignant choisit l'étape de départ sur la page enseignant (ou `?etape=5` dans le lien).
 

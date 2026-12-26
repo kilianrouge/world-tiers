@@ -1,255 +1,343 @@
-// Le parcours du mode guidé : des étapes, chacune validée sur les courbes simulées.
-// L'élève voit l'étape et, selon les aides choisies par l'enseignant, la silhouette visée et un indice.
-// Modèle visé (Hubbert de base) :
-//   dC/dt = r C (1 - C/(k A R)),  dR/dt = -C/A + régénération,  dA/dt = a A.
-// Puis les briques économiques : prix p = R_0/R, capital dK/dt = s C - d K (production min(K/v, k A R)),
-// coût d'extraction c_R = c_0 R_0/R (l'épargne porte sur s C/(1 + c_R)), substitution (-C/(A p^σ)).
+// Le parcours du mode guidé : 18 étapes, un geste chacune, validées sur les courbes simulées et non sur le texte
+// des équations (plusieurs écritures conviennent). Le modèle visé est décrit dans library.js.
+// Jusqu'à l'étape 11, production et consommation ne font qu'un (C) ; à l'étape 12, C devient la production Y.
 
-import { simulate, setEquation, utilise, estEtat } from "./model.js";
+import { simulate, setEquation, utilise, estEtat, renommerBrique, getNode } from "./model.js";
 
 const i = (t) => Math.round(t / 0.5); // indice d'un instant (pas de sortie : 0,5 an)
+const fin = (x) => x[x.length - 1];
 
-/** Ce que les critères lisent : séries par brique de la bibliothèque, pic de C, structure. */
+/** Ce que les critères lisent : les séries, l'activité (Y, ou C avant l'étape 12), et qui agit sur qui. */
 function lire(m, res) {
   const node = (lib) => m.nodes.find((n) => n.lib === lib);
-  const serie = (lib) => (node(lib) ? res.series[node(lib).id] : null);
-  const C = serie("C"), R = serie("R"), A = serie("A");
-  const pic = (x) => { let ip = 0; if (x) for (let j = 0; j < x.length; j++) if (x[j] > x[ip]) ip = j; return ip; };
-  const ip = pic(C);
-  // une brique intervient-elle dans l'équation d'une autre, directement ou par une variable calculée (sans boucle) ?
-  const calculee = (x) => x.kind !== "stock" && !estEtat(x, m);
-  const agitSur = (src, cible) => {
-    const s = node(src)?.id, c = m.nodes.find((n) => n.lib === cible);
-    if (!s || !c) return false;
+  const serie = (n) => (n ? res.series[n.id] : null);
+  const calculee = (x) => !!x && x.kind !== "stock" && !estEtat(x, m);
+  // la brique src intervient-elle dans l'équation de cible, directement ou par des variables calculées ?
+  const agit = (src, cible) => {
+    if (!src || !cible) return false;
     const vus = new Set();
     const atteint = (n) => {
       if (vus.has(n.id)) return false;
       vus.add(n.id);
-      if (utilise(m, n, s)) return true;
+      if (utilise(m, n, src.id)) return true;
       return m.nodes.some((x) => calculee(x) && utilise(m, n, x.id) && atteint(x));
     };
-    return atteint(c);
+    return atteint(cible);
   };
-  // une grandeur figure-t-elle dans sa propre équation (croissance, régénération) ?
-  const boucle = (lib) => !!node(lib) && agitSur(lib, lib);
-  return { m, res, calculee, t: res.t, C, R, A, p: serie("p"), K: serie("K"), ip, tp: res.t[ip], Cmax: C ? C[ip] : 0, pic, agitSur, boucle, node };
+  const act = node("Y") ?? node("C"), S = node("S"), A = node("A"), K = node("K");
+  const calculees = m.nodes.filter(calculee);
+  // la capacité : une variable calculée d'après la ressource, sans l'activité ; Q d'abord, sinon celle que l'élève a créée
+  const parmi = (lib, test) => [node(lib), ...calculees].find((x) => x && calculee(x) && test(x)) ?? null;
+  const Q = parmi("Q", (x) => x !== act && agit(S, x) && !agit(act, x));
+  // la pression : calculée d'après l'activité et la ressource (souvent par Q)
+  const P = parmi("P", (x) => x !== act && x.lib !== "R" && agit(act, x) && agit(S, x) && !(S && utilise(m, S, x.id)));
+  // l'extraction : la variable calculée que l'équation de la ressource utilise
+  const R = S ? parmi("R", (x) => x !== act && utilise(m, S, x.id) && (agit(act, x) || agit(P, x))) : null;
+  const y = serie(act);
+  let ip = 0;
+  if (y) for (let j = 0; j < y.length; j++) if (y[j] > y[ip]) ip = j;
+  return { m, res, node, serie, agit, calculee, act, S, A, K, Q, P, R, y, ip, max: y ? y[ip] : 0,
+    boucle: (n) => !!n && utilise(m, n, n.id) };
 }
 
-const fin = (x) => x[x.length - 1];
-const stable = (x, tol = 0.05) => Math.abs(fin(x) - x[i(150)]) <= tol * Math.abs(fin(x));
-
-/** Le même modèle où la variable calculée lib reste à sa valeur de départ (un prix, un coût qui ne bougent pas). */
-function fige(m, res, lib) {
+/** Le même modèle, une brique figée à sa valeur de départ (A, K) : ce que son évolution change. */
+function fige(m, n) {
   const c = JSON.parse(JSON.stringify(m));
-  const n = c.nodes.find((x) => x.lib === lib);
-  if (!n) return null;
-  setEquation(c, n, String(Number(res.series[n.id][0].toPrecision(12))));
+  setEquation(c, getNode(c, n.id), "0");
   return lire(c, simulate(c));
 }
-/** Le même modèle avec un capital qui ne bouge plus. */
-function capitalFige(m) {
-  const c = JSON.parse(JSON.stringify(m));
-  const K = c.nodes.find((x) => x.lib === "K");
-  if (K) setEquation(c, K, "0");
-  return lire(c, simulate(c));
+/** Le même modèle, partant d'autres valeurs (S₀, A₀… ne changent pas dans les équations) : depart = { S: 0.1 } en multiples. */
+function partant(m, multiples, tEnd = undefined) {
+  const depart = {};
+  for (const [id, k] of Object.entries(multiples)) {
+    const n = getNode(m, id), p = n && m.params[n.params.init ?? n.params.base];
+    if (p) depart[id] = p.value * k;
+  }
+  return lire(m, simulate(m, { depart, tEnd }));
+}
+/** La ressource, sans consommation, en partant de k fois son niveau d'origine : monte-t-elle ? */
+function remonte(x, k) {
+  const s = partant(x.m, { [x.S.id]: k, [x.act.id]: 0 }), y = s.serie(s.S);
+  return fin(y) > 1.05 * y[0];
+}
+/** La capacité au départ, quand on multiplie des grandeurs. */
+const capacite = (x, multiples) => { const z = partant(x.m, multiples, 0.5); return z.serie(z.Q)[0]; };
+
+/** Le régime de l'activité sur 200 ans : croissance, stabilisation, recul (pic puis plateau), effondrement, ou null. */
+export function regime(y) {
+  let max = 0;
+  for (const v of y) if (v > max) max = v;
+  const f = fin(y);
+  if (!(max > 2 * y[0])) return null;
+  if (f < 0.1 * max) return "effondrement";
+  if (f > 0.98 * max && f > 1.15 * y[i(150)]) return "croissance";
+  return f < 0.9 * max ? "recul" : "stabilisation";
 }
 
-/** Le pic de C sans progrès technique (même modèle, A constante). */
-function sansProgres(m) {
-  const c = JSON.parse(JSON.stringify(m));
-  const A = c.nodes.find((n) => n.lib === "A");
-  if (A) setEquation(c, A, "0");
-  return lire(c, simulate(c));
-}
-
-/**
- * La ressource se reconstitue-t-elle seule ? Le même modèle, sans consommation (C₀ = 0) et avec une
- * ressource entamée (un dixième de R₀) : R doit remonter et se stabiliser. L'élève n'a donc pas besoin
- * de régler lui-même C₀ et R₀ pour franchir l'étape (il peut le faire pour voir la courbe).
- */
-function seRegenere(m) {
-  const c = JSON.parse(JSON.stringify(m));
-  const C = c.nodes.find((n) => n.lib === "C"), R = c.nodes.find((n) => n.lib === "R");
-  if (!C || !R) return false;
-  const pc = c.params[C.params.base], pr = c.params[R.params.init];
-  if (!pc || !pr) return false;
-  pc.value = 0;
-  pr.value = pr.value / 10;
-  const r = simulate(c).series[R.id];
-  return r[0] > 0 && fin(r) > 1.5 * r[0] && stable(r) && Number.isFinite(fin(r));
-}
-
-// Une étape = un comportement à obtenir (titre, detail, silhouette), jamais l'équation à écrire.
-// indice : le geste à essayer, montré seulement si l'enseignant a activé les indices (admin.html).
-// ensuite : la question qui mène à l'étape suivante.
+// Une étape :
+//   detail    ce qu'il faut obtenir et, quand le pas est difficile, la question qui y mène ;
+//   indices   du plus vague au plus précis, montrés un par un si l'enseignant a activé les indices (admin.html) ;
+//   ensuite   la question qui mène à l'étape suivante ;
+//   regimes   (étapes 9 et 18) les comportements à retrouver aux curseurs, l'un après l'autre.
 export const MISSIONS = [
   {
-    id: "croissance",
-    titre: "Faire croître la consommation",
-    detail: "La consommation augmente chaque année d'un même pourcentage.",
-    indice: "Tracez une boucle sur la consommation (crayon, de C vers C) : C devient disponible dans sa propre équation, qui s'écrit alors dC/dt = ….",
-    forme: "expo",
-    ensuite: "Mais d'où vient ce qu'on consomme ?",
-    test: ({ C, boucle }) => {
-      if (!C || !(C[0] > 0) || !boucle("C")) return false;
-      const r1 = Math.log(C[i(10)] / C[0]) / 10, r2 = Math.log(C[i(20)] / C[i(10)]) / 10;
-      return r1 > 0.005 && r2 > 0.005 && Math.abs(r1 - r2) <= 0.25 * r1;
+    id: "constante", titre: "Faire croître la consommation", forme: "droite",
+    detail: "La consommation augmente chaque année d'une même quantité.",
+    indices: ["Pour qu'une grandeur évolue, tracez une boucle d'elle vers elle-même : son équation devient dC/dt = …",
+      "Une variation constante : un seul paramètre suffit, par exemple dC/dt = b."],
+    ensuite: "Une économie croît-elle d'une même quantité, ou d'un même pourcentage ?",
+    test: ({ y, act, m }) => estEtat(act, m) && y[i(50)] > 1.02 * y[0] && y[i(100)] > 1.01 * y[i(50)],
+  },
+  {
+    id: "exponentielle", titre: "Croître d'un même pourcentage", forme: "expo",
+    detail: "Plus on consomme, plus la consommation augmente : chaque année, elle gagne le même pourcentage.",
+    indices: ["La variation dépend maintenant du niveau de C lui-même.", "Un taux r fois la consommation : dC/dt = r C."],
+    ensuite: "Mais d'où vient ce que l'on consomme ?",
+    test: ({ y, act, boucle }) => {
+      const r1 = Math.log(y[i(10)] / y[0]) / 10, r2 = Math.log(y[i(20)] / y[i(10)]) / 10;
+      return boucle(act) && r1 > 0.003 && r2 > 0.003 && Math.abs(r1 - r2) <= 0.25 * r1;
     },
   },
   {
-    id: "ressource",
-    titre: "Puiser dans une ressource",
-    detail: "Chaque unité consommée est prélevée sur un stock, qui s'épuise.",
-    indice: "Ajoutez la ressource, puis tracez une flèche de C vers R : la consommation devient disponible dans l'équation de la ressource.",
-    forme: "declin",
-    ensuite: "La ressource est vide, et pourtant la consommation continue de croître. Est-ce possible ?",
-    test: ({ C, R, agitSur }) => !!R && !!C && agitSur("C", "R") && fin(R) < 0.05 * R[0],
+    id: "puiser", titre: "Puiser dans une ressource", forme: "declin",
+    detail: "Ajoutez une ressource. Chaque unité consommée lui est retirée.",
+    indices: ["Ajoutez la ressource S, puis une flèche de C vers S.", "Ce qui est consommé sort du stock : dS/dt = −C."],
+    ensuite: "Regardez C une fois la ressource vide : la consommation continue de croître. Que manque-t-il ?",
+    test: ({ S, act, serie, agit }) => agit(act, S) && fin(serie(S)) < 0.05 * serie(S)[0],
   },
   {
-    id: "pic",
-    titre: "Faire culminer la consommation",
-    detail: "On ne peut pas extraire chaque année plus qu'une part du stock restant : la consommation passe par un pic, puis retombe sous la moitié de son maximum.",
-    indice: "Tracez une flèche de R vers C, puis comparez la consommation à une part k du stock (k R) dans son équation.",
-    forme: "effondrement",
-    ensuite: "Et si la ressource se renouvelait ?",
-    test: ({ C, R, ip, Cmax, agitSur }) =>
-      !!R && agitSur("R", "C") && ip < C.length - 20 && Cmax > 1.5 * C[0] && fin(C) < 0.5 * Cmax,
+    id: "capacite", titre: "Mesurer ce que l'on peut produire", forme: "capacite",
+    detail: "Chaque année, on ne peut extraire qu'une petite part de ce qui reste. Ajoutez la capacité Q : le maximum possible cette année-là. Puis comparez-la à C.",
+    indices: ["Ajoutez la capacité Q et une flèche de S vers Q. Sans boucle, elle se calcule : Q = …",
+      "Une part e du stock restant : Q = e S. Le graphique de Q montre aussi C."],
+    ensuite: "La consommation finit par dépasser la capacité, ce qui est impossible. Comment mesurer que l'on s'en approche ?",
+    test: ({ S, Q, act, y, serie }) => {
+      if (!Q || !S || !act) return false;
+      const q = serie(Q), s = serie(S);
+      return q[0] > y[0] && q[0] < 0.6 * s[0] && fin(q) < 0.1 * q[0] && y.some((v, j) => v > q[j]);
+    },
   },
   {
-    id: "renouvelable",
-    titre: "Rendre la ressource renouvelable",
-    detail: "Sans consommation, une ressource entamée se reconstitue d'elle-même jusqu'à un niveau maximal. Pour le voir : C₀ = 0 et R₀ = 100.",
-    indice: "Tracez une boucle sur R et écrivez sa régénération, qui ralentit près d'un maximum. Un nom nouveau tapé dans l'équation, comme R_max, devient un paramètre.",
-    forme: "logistique",
-    ensuite: "Remettez de la consommation : une ressource intacte part de son niveau maximal.",
-    test: ({ m, C, R, boucle }) => !!R && !!C && boucle("R") && seRegenere(m),
+    id: "pression", titre: "Mesurer la pression", forme: "pression",
+    detail: "Ajoutez la pression P : la part de la capacité déjà utilisée. Elle vaut presque 0 quand tout est disponible, et 1 quand on est au maximum.",
+    indices: ["P compare C à Q : il lui faut une flèche de chacune.", "La part de Q utilisée par C : P = C/Q."],
+    ensuite: "À partir de P = 1, on consomme plus que possible. La consommation devrait ralentir avant.",
+    test: ({ P, y, Q, serie }) => {
+      if (!P) return false;
+      const p = serie(P), q = Q ? serie(Q) : null, j = i(10);
+      if (!(p[0] < 0.8 && p[j] > p[0] && p.some((v) => v > 1))) return false;
+      return !q || Math.abs(p[j] * q[j] - y[j]) < 0.05 * y[j]; // P est bien C/Q
+    },
   },
   {
-    id: "stabiliser",
-    titre: "Stabiliser la consommation",
-    detail: "Avec de la consommation, celle-ci se maintient à un niveau constant.",
-    indice: "Remettez C₀ à 1 et R₀ au niveau maximal de la ressource, dans les paramètres.",
-    forme: "plateau",
-    ensuite: "Et sans ressource renouvelable, le progrès technique peut-il prendre le relais ?",
-    test: ({ C, R, boucle, Cmax }) =>
-      // avec un taux de croissance modeste (3 %), la consommation s'approche lentement de son niveau : on tolère 25 %
-      !!R && C[0] > 0 && boucle("R") && fin(C) > 0.5 * Cmax && fin(C) > C[0] && stable(C, 0.25),
+    id: "freiner", titre: "Freiner quand la pression monte", forme: "effondrement",
+    detail: "Par quoi multiplier r pour obtenir r tout entier quand P = 0, et zéro quand P = 1 ?",
+    indices: ["Tracez une flèche de P vers C, pour que l'équation de C puisse utiliser P.",
+      "Cherchez un facteur qui vaut 1 quand P = 0, 0,5 quand P = 0,5 et 0 quand P = 1.",
+      "Ce facteur est 1 − P : dC/dt = r C (1 − P)."],
+    ensuite: "La consommation passe par un pic, puis décline avec la ressource : c'est le pic de Hubbert. Et si la ressource se renouvelait ?",
+    test: ({ S, P, Q, act, agit, serie, y, ip, max }) =>
+      agit(S, act) && (agit(P, act) || agit(Q, act)) && (!P || serie(P).every((v) => v < 3)) && ip < y.length - 20 && max > 1.5 * y[0] && fin(y) < 0.5 * max,
   },
   {
-    id: "progres",
-    titre: "Ajouter le progrès technique",
-    detail: "Avec une ressource qui ne se renouvelle plus, on tire chaque année plus de service d'une même quantité de ressource : le pic recule.",
-    indice: "Remettez dR/dt = −C (sans la boucle sur R). Ajoutez l'efficacité A et sa boucle, puis une flèche de A vers R : chaque unité consommée prélève moins de ressource.",
-    forme: "progres",
-    ensuite: "Avant d'aller plus loin : rendre le modèle plus facile à lire.",
+    id: "regeneration", titre: "Laisser la ressource se renouveler", forme: "explosion",
+    detail: "Une forêt repousse, des poissons se reproduisent : la ressource croît d'elle-même. Commencez par la règle la plus simple, un même pourcentage chaque année.",
+    indices: ["Tracez une boucle sur S : la ressource devient disponible dans sa propre équation.",
+      "Le même raisonnement qu'à l'étape 2, sans oublier ce qui est prélevé : dS/dt = g S − C."],
+    ensuite: "Regardez S : la ressource peut dépasser de très loin son niveau d'origine. Une forêt grandit-elle sans limite ?",
+    test: (x) => !!x.S && x.boucle(x.S) && x.agit(x.act, x.S) && remonte(x, 0.1),
+  },
+  {
+    id: "plafond", titre: "Donner un maximum à la ressource", forme: "plateau",
+    detail: "Intacte, la ressource ne pousse plus ; entamée, elle se reconstitue. Par quoi remplacer S dans g S pour obtenir zéro quand S = S₀ ?",
+    indices: ["Ce qui se reconstitue dépend de ce qui manque : l'écart entre le niveau d'origine S₀ et le niveau actuel S.",
+      "Cet écart est S₀ − S : dS/dt = g (S₀ − S) − C. On écrit S_0 au clavier."],
+    ensuite: "La consommation peut maintenant durer. Mais est-ce toujours le cas ?",
+    test: (x) => !!x.S && x.boucle(x.S) && x.agit(x.act, x.S) && remonte(x, 0.1) && !remonte(x, 100),
+  },
+  {
+    id: "regimes", titre: "Trouver trois avenirs possibles", forme: "regimes",
+    detail: "Sans toucher aux équations, changez seulement la vitesse de renouvellement g (panneau des paramètres) et retrouvez les trois avenirs de la consommation. Cliquez sur C pour voir sa courbe.",
+    indices: ["Comparez une ressource qui se renouvelle vite (g = 30 %), lentement (g = 2 %) et pas du tout (g = 0)."],
+    ensuite: "Tout dépend de la vitesse à laquelle la ressource se renouvelle. Et si l'on apprenait à mieux l'utiliser ?",
+    regimes: [
+      { id: "stabilisation", nom: "stabilisation", de: ["stabilisation"] },
+      { id: "recul", nom: "pic puis plateau", de: ["recul"] },
+      { id: "effondrement", nom: "effondrement", de: ["effondrement"] },
+    ],
+    pret: ({ S, act, agit, boucle }) => boucle(S) && agit(S, act),
+  },
+  {
+    id: "efficacite", titre: "Faire plus avec moins", forme: "epargne",
+    detail: "Gardez une ressource qui ne se renouvelle plus (g = 0). Ajoutez la technique A, qui progresse un peu chaque année, et l'extraction R : ce que l'on prélève vraiment. Avec une meilleure technique, une même consommation demande moins de ressource.",
+    indices: ["A croît d'un même pourcentage chaque année, comme C à l'étape 2 : une boucle, et dA/dt = a A.",
+      "L'extraction dépend de C et de A : si A double, on prélève deux fois moins. Quelle opération choisir ?",
+      "R = C/A, avec des flèches de C et de A vers R. Puis une flèche de R vers S, et R remplace C dans dS/dt."],
+    ensuite: "La ressource s'use moins vite. Mais une meilleure technique permet aussi de produire davantage.",
     test: (x) => {
-      const { C, A, boucle, agitSur } = x;
-      if (!A || !C || !boucle("A") || fin(A) < 1.2 * A[0] || !(agitSur("A", "C") || agitSur("A", "R"))) return false;
-      const sans = sansProgres(x.m);
-      return x.tp - sans.tp >= 10 || fin(C) > 1.5 * fin(sans.C);
+      const { S, A, R, serie, agit, boucle } = x;
+      if (!S || !A || !R || !boucle(A) || !agit(A, R) || !(fin(serie(A)) > 1.2 * serie(A)[0])) return false;
+      const moy = (z) => z.serie(z.S).reduce((a, v) => a + v, 0);
+      return moy(x) > 1.005 * moy(fige(x.m, A)); // la ressource est en partie épargnée
     },
   },
   {
-    id: "pression",
-    titre: "Nommer la pression sur la ressource",
-    detail: "Une variable, calculée à chaque instant, rapporte la consommation à ce que le stock permet d'extraire ; l'équation de la consommation l'utilise.",
-    indice: "Le + propose « Ou créer une variable… ». Tracez vers elle des flèches depuis C et R (sans boucle : elle se calcule, P = …), puis une flèche d'elle vers C.",
-    forme: "pression",
-    ensuite: "Et si la rareté passait par un prix ?",
-    test: ({ m, C, R, node, calculee }) => {
-      const c = node("C"), r = node("R");
-      if (!C || !R || !c || !r) return false;
-      // une variable calculée que l'équation de C utilise, et qui dépend de C et de R
-      const depend = (x, id, vus = new Set()) => {
-        if (vus.has(x.id)) return false;
-        vus.add(x.id);
-        return utilise(m, x, id) || m.nodes.some((y) => calculee(y) && utilise(m, x, y.id) && depend(y, id, vus));
-      };
-      return m.nodes.some((p) => calculee(p) && utilise(m, c, p.id) && depend(p, r.id) && depend(p, c.id));
-    },
-  },
-  {
-    id: "prix",
-    titre: "Faire monter le prix",
-    detail: "Le prix de la ressource monte quand elle se raréfie, et la demande ralentit : la ressource dure plus longtemps.",
-    indice: "Ajoutez le prix p, une flèche de R vers p (p = R₀/R), puis une flèche de p vers C : la croissance de C baisse quand le prix monte, par exemple − e (p − 1) C.",
-    forme: "prix",
-    ensuite: "Mais d'où vient la croissance ? Jusqu'ici, son taux r est donné d'avance.",
+    id: "rebond", titre: "Produire plus avec la même ressource", forme: "progres",
+    detail: "La même ressource donne maintenant plus : la capacité Q augmente avec la technique A. Que devient la ressource épargnée ?",
+    indices: ["Tracez une flèche de A vers Q.", "Si A double, la capacité double : Q = A e S."],
+    ensuite: "L'épargne a été consommée : c'est l'effet rebond. Jusqu'ici, on consomme tout ce que l'on produit. Est-ce réaliste ?",
     test: (x) => {
-      const { p, R, agitSur } = x;
-      if (!p || !R || !agitSur("R", "p") || !agitSur("p", "C") || !(fin(p) > 2 * p[0])) return false;
-      const sans = fige(x.m, x.res, "p");
-      return fin(R) > 1.5 * fin(sans.R) + 0.01 * R[0];
+      const { A, Q, agit, y } = x;
+      if (!A || !Q || !agit(A, Q) || !(capacite(x, { [A.id]: 2 }) > 1.05 * capacite(x, {}))) return false;
+      return fin(y) > 1.2 * fin(fige(x.m, A).y);
     },
   },
   {
-    id: "capital",
-    titre: "Produire avec du capital",
-    detail: "La croissance ne tombe plus du ciel : on épargne une part de la production pour accumuler du capital, et on produit avec ce capital, tant que la ressource le permet.",
-    indice: "Ajoutez le capital K : flèche de C vers K, boucle sur K (dK/dt = s C − d K), puis flèche de K vers C. La production rejoint min(K/v, k A R) : le plus contraignant du capital et de la ressource.",
-    forme: "capital",
-    ensuite: "Et si extraire coûtait de plus en plus cher ?",
+    id: "investir", titre: "Mettre une part de côté", forme: "partage",
+    detail: "C s'appelle maintenant Y, la production. Une part i de Y est investie ; le reste est consommé. Ajoutez l'investissement I et la consommation C, sans boucle.",
+    indices: ["Deux variables calculées, I et C, avec une flèche de Y vers chacune.",
+      "I est une part de Y : I = i Y. La consommation est ce qui reste : C = Y − I (avec une flèche de I vers C)."],
+    ensuite: "Pour l'instant, cet investissement ne sert à rien. Que construit-on avec ?",
+    test: ({ node, y, serie, calculee, agit, act }) => {
+      const I = node("I"), C = node("C");
+      if (!node("Y") || !calculee(I) || !calculee(C) || !agit(act, I) || !agit(act, C)) return false;
+      const a = serie(I), c = serie(C);
+      return [0, i(20), i(60)].every((j) => a[j] > 0 && c[j] > 0 && Math.abs(a[j] + c[j] - y[j]) < 1e-6 * y[j]);
+    },
+  },
+  {
+    id: "accumuler", titre: "Accumuler du capital", forme: "logistique",
+    detail: "Les machines s'accumulent grâce à l'investissement, et s'usent : chaque année, une petite part disparaît. Ajoutez le capital K.",
+    indices: ["K est un stock, comme la ressource : ce qui entre, moins ce qui sort.",
+      "L'investissement entre (flèche de I vers K) ; une part delta du capital s'use (boucle sur K).", "dK/dt = I − delta K."],
+    ensuite: "Avant d'utiliser ces machines, revenons un instant à l'extraction.",
     test: (x) => {
-      const { C, K, agitSur, Cmax } = x;
-      if (!C || !K || !agitSur("C", "K") || !agitSur("K", "C") || !(Cmax > 3 * C[0])) return false;
-      return capitalFige(x.m).Cmax < 1.5 * C[0]; // sans capital qui s'accumule, plus de croissance
+      const { K, act, agit, boucle } = x;
+      if (!K || K.kind !== "stock" || !agit(act, K) || !boucle(K)) return false;
+      const bas = partant(x.m, { [K.id]: 0.01 }, 20), haut = partant(x.m, { [K.id]: 1000 }, 20);
+      return fin(bas.serie(bas.K)) > bas.serie(bas.K)[0] && fin(haut.serie(haut.K)) < haut.serie(haut.K)[0];
     },
   },
   {
-    id: "cout",
-    titre: "Faire payer l'extraction",
-    detail: "Plus le stock baisse, plus une part de la production sert à extraire : l'investissement ralentit, la ressource s'épuise moins vite et la chute est plus douce.",
-    indice: "Ajoutez le coût d'extraction c_R, avec une flèche de R vers c_R (c_R = c₀ R₀/R), puis une flèche de c_R vers K : on n'épargne plus que sur la production nette, s C/(1 + c_R).",
-    forme: "cout",
-    ensuite: "Et si l'on remplaçait la ressource quand elle devient chère ?",
+    id: "extraire", titre: "Relier l'extraction à la pression", forme: "effondrement",
+    detail: "On peut extraire au plus e S par an, et P dit quelle part de la capacité est utilisée. Récrivez l'extraction R avec P et S, sans Y ni A. Les courbes ne changent pas : c'est la même chose, dite autrement.",
+    indices: ["Si P = 0, on n'extrait rien ; si P = 1, on extrait le maximum, e S.",
+      "R = P e S, avec des flèches de P et de S vers R. Retirez celles de Y et de A."],
+    ensuite: "Il reste à produire avec les machines. Peuvent-elles remplacer la ressource ?",
+    test: ({ m, R, P, S, act, A }) => !!R && !!P && !!S && utilise(m, S, R.id) && utilise(m, R, P.id) && utilise(m, R, S.id)
+      && !utilise(m, R, act.id) && !(A && utilise(m, R, A.id)),
+  },
+  {
+    id: "substituer", titre: "Remplacer la ressource par des machines", forme: "substitution",
+    detail: "Avec plus de machines, on peut produire autant avec moins de ressource, mais jamais sans ressource. L'économiste écrit alors la capacité Q = A K^alpha (e S)^(1 − alpha), où alpha est le poids des machines.",
+    indices: ["Tracez une flèche de K vers Q, puis récrivez la formule de Q.",
+      "Au clavier : Q = A K^alpha (e S)^(1 - alpha). Vérifiez : avec alpha = 0, on retrouve Q = A e S."],
+    ensuite: "Les machines repoussent la limite. Et si l'on innovait davantage quand la ressource se fait rare ?",
     test: (x) => {
-      const { R, C, node, agitSur } = x;
-      if (!R || !C || !node("c_R") || !agitSur("R", "c_R") || !(agitSur("c_R", "K") || agitSur("c_R", "C"))) return false;
-      const sans = fige(x.m, x.res, "c_R");
-      return fin(R) > 1.3 * fin(sans.R) + 0.01 * R[0] || fin(C) > 1.5 * fin(sans.C);
+      const { K, S, Q, agit } = x;
+      if (!K || !Q || !agit(K, Q) || !agit(S, Q)) return false;
+      const q = capacite(x, {}), moins = capacite(x, { [S.id]: 0.25 }) / q;
+      // plus de machines : plus de capacité ; quatre fois moins de ressource : on perd moins des trois quarts ; sans ressource : rien
+      return capacite(x, { [K.id]: 4 }) > 1.05 * q && moins > 0.27 && moins < 1 && capacite(x, { [K.id]: 10, [S.id]: 1e-9 }) < 0.05 * q;
     },
   },
   {
-    id: "substitution",
-    titre: "Substituer à la ressource",
-    detail: "Quand le prix monte, on remplace la ressource par du capital ou du travail : chaque unité produite en demande moins, et l'économie va plus loin.",
-    indice: "Tracez une flèche de p vers R : dR/dt = −C/(A p^σ). Pour produire davantage avec la même ressource, faites aussi apparaître p^σ dans la limite de production : k A R p^σ.",
-    forme: "substitution",
-    ensuite: "Parcours terminé. En mode libre, vous pouvez créer vos propres briques.",
-    test: ({ R, C, A, t, agitSur }) => {
-      if (!R || !C || !agitSur("p", "R")) return false;
-      // la ressource utilisée par unité produite (A compris), au départ et à la fin
-      const intensite = (j) => {
-        const dR = (R[j - 1] - R[j + 1]) / (t[j + 1] - t[j - 1]);
-        return (dR * (A ? A[j] : 1)) / Math.max(C[j], 1e-9);
-      };
-      const n = R.length - 2, i0 = intensite(1);
-      return i0 > 0 && C[n] > 0.05 * C[0] && intensite(n) < 0.6 * i0;
+    id: "innover", titre: "Innover sous la contrainte", forme: "innovation",
+    detail: "Jusqu'ici, la technique progresse toute seule, au taux a. Faites dépendre ce taux de la pression P : nul quand rien ne manque, le plus fort quand P = 1.",
+    indices: ["Tracez une flèche de P vers A.", "Le taux a devient beta P : dA/dt = beta P A."],
+    ensuite: "Avec assez d'innovation, la croissance ne s'arrête plus. Peut-on vraiment produire avec presque rien ?",
+    test: ({ A, P, agit, boucle, serie }) => {
+      if (!A || !P || !agit(P, A) || !boucle(A)) return false;
+      const a = serie(A), t = (j) => Math.log(a[j + 4] / a[j]) / 2; // le taux de progrès, au fil du temps
+      let max = 0;
+      for (let j = 0; j < a.length - 5; j++) max = Math.max(max, t(j));
+      return fin(a) > 1.1 * a[0] && max > 1.5 * t(0);
     },
+  },
+  {
+    id: "minimum", titre: "Exiger un minimum de ressource", forme: "minimum",
+    detail: "Chaque unité produite demande au moins m unités de ressource, quelles que soient les machines et la technique : avec e S, on produit au plus e S/m. La capacité est la plus petite des deux limites.",
+    indices: ["La fonction min garde la plus petite de deux valeurs : min(première limite, seconde limite).",
+      "Au clavier : Q = min(A K^alpha (e S)^(1 - alpha), e S/m)."],
+    ensuite: "Ni les machines ni la technique ne lèvent cette limite. À quelles conditions évite-t-on l'effondrement ?",
+    test: (x) => {
+      const { Q, S, K, A } = x;
+      if (!Q || !S || !K || !A) return false;
+      // machines et technique immenses : la capacité ne monte plus, et suit la ressource
+      const q = (k, s = 1) => capacite(x, { [K.id]: k, [A.id]: k, [S.id]: s });
+      const q6 = q(1e6), q9 = q(1e9);
+      return capacite(x, { [K.id]: 2 }) > 1.05 * capacite(x, {}) && q6 > 0 && Math.abs(q9 / q6 - 1) < 0.01
+        && Math.abs(q(1e9, 0.5) / q9 - 0.5) < 0.05;
+    },
+  },
+  {
+    id: "bilan", titre: "Choisir son avenir", forme: "regimes",
+    detail: "Le modèle est complet. Avec les curseurs g, beta, alpha et m, retrouvez les trois avenirs de la production Y. Que faut-il supposer pour croître sans fin ?",
+    indices: ["Regardez d'abord g : que se passe-t-il quand la ressource ne se renouvelle plus ?",
+      "Pour croître sans fin, il faut lever la limite de l'étape précédente : que veut dire m = 0 ?"],
+    ensuite: "Vous avez parcouru tout le modèle. En mode libre, vous pouvez le modifier et créer vos propres briques.",
+    regimes: [
+      { id: "effondrement", nom: "effondrement", de: ["effondrement"] },
+      { id: "plateau", nom: "plateau", de: ["stabilisation", "recul"] },
+      { id: "croissance", nom: "croissance sans fin", de: ["croissance"] },
+    ],
+    pret: ({ S, Q, act, agit }) => agit(S, act) && !!Q,
   },
 ];
 
-/** Évalue l'étape n sur un modèle simulé : l'étape est-elle franchie ? */
-export function evaluer(m, res, n) {
-  if (!res || !MISSIONS[n]) return false;
-  try { return !!MISSIONS[n].test(lire(m, res)); } catch { return false; }
+/** L'étape à partir de laquelle la consommation C devient la production Y. */
+export const ETAPE_Y = MISSIONS.findIndex((M) => M.id === "investir");
+
+/**
+ * En entrant dans l'étape n : à partir de « Mettre une part de côté », la brique C (qui évolue) devient Y.
+ * Rien si c'est déjà fait. Renvoie true si le modèle a changé.
+ */
+export function preparer(m, n) {
+  const C = m.nodes.find((x) => x.lib === "C");
+  if (n < ETAPE_Y || !C || !estEtat(C, m) || getNode(m, "Y")) return false;
+  return !renommerBrique(m, C.id, "Y").err;
 }
 
-// Silhouettes des courbes visées (x et y dans [0, 1]) ; fantome : la courbe d'avant, en pointillé.
+/** L'avenir que montre le modèle, pour une étape à régimes : l'identifiant du régime demandé, ou null. */
+export function regimeVu(m, res, n) {
+  const M = MISSIONS[n];
+  if (!res || !M?.regimes) return null;
+  try {
+    const x = lire(m, res);
+    if (!x.y || !M.pret(x)) return null;
+    const r = regime(x.y);
+    return M.regimes.find((R) => R.de.includes(r))?.id ?? null;
+  } catch { return null; }
+}
+
+/** Évalue l'étape n sur un modèle simulé : l'étape est-elle franchie ? (vus : les régimes déjà retrouvés) */
+export function evaluer(m, res, n, vus = []) {
+  const M = MISSIONS[n];
+  if (!res || !M) return false;
+  if (M.regimes) return M.regimes.every((R) => vus.includes(R.id));
+  try { const x = lire(m, res); return !!x.y && !!M.test(x); } catch { return false; }
+}
+
+// Silhouettes des courbes visées (x et y dans [0, 1]) ; fantome : la courbe à comparer, en pointillé.
 const bosse = (x, c, w) => Math.exp(-(((x - c) / w) ** 2));
+const monte = (x, c, k) => 1 / (1 + Math.exp(-k * (x - c)));
 export const FORMES = {
-  expo: { y: (x) => (Math.exp(3 * x) - 1) / (Math.exp(3) - 1) },
-  declin: { y: (x) => Math.max(0, 1 - (x / 0.75) ** 1.6) },
-  pic: { y: (x) => (x < 0.35 ? bosse(x, 0.35, 0.16) : 0.55 + 0.45 * bosse(x, 0.35, 0.2)) },
-  effondrement: { y: (x) => bosse(x, 0.33, 0.14) },
-  logistique: { y: (x) => 0.08 + 0.92 / (1 + Math.exp(-11 * (x - 0.38))) },
-  plateau: { y: (x) => Math.min(1, 0.62 * (1 - Math.exp(-9 * x)) + 0.38 * bosse(x, 0.22, 0.1) + (x > 0.22 ? 0.0 : 0)) },
-  progres: { y: (x) => bosse(x, 0.5, 0.17), fantome: (x) => 0.45 * bosse(x, 0.3, 0.12) },
-  pression: { y: (x) => 0.04 + 0.86 * (1 - Math.exp(-7 * x)) },
-  prix: { y: (x) => 0.04 + 0.8 * bosse(x, 0.62, 0.22), fantome: (x) => 0.04 + 0.92 * bosse(x, 0.55, 0.15) },
-  capital: { y: (x) => 0.04 + 0.9 * (x < 0.55 ? Math.exp(-(((x - 0.55) / 0.2) ** 2)) : Math.exp(-(((x - 0.55) / 0.09) ** 2))) },
-  cout: { y: (x) => 0.04 + 0.85 * (x < 0.62 ? bosse(x, 0.62, 0.22) : 0.35 + 0.65 * bosse(x, 0.62, 0.15)), fantome: (x) => 0.04 + 0.9 * bosse(x, 0.52, 0.1) },
-  substitution: { y: (x) => 0.04 + 0.9 * x ** 1.6, fantome: (x) => 0.04 + 0.5 * bosse(x, 0.55, 0.12) },
+  droite: { y: (x) => 0.08 + 0.85 * x },
+  expo: { y: (x) => 0.04 + (0.92 * (Math.exp(3.5 * x) - 1)) / (Math.exp(3.5) - 1) },
+  declin: { y: (x) => Math.max(0, 1 - (x / 0.75) ** 2.4) },
+  capacite: { y: (x) => 0.75 * Math.max(0, 1 - (x / 0.85) ** 3), fantome: (x) => 0.04 + (0.96 * (Math.exp(4 * x) - 1)) / (Math.exp(3.4) - 1) },
+  pression: { y: (x) => 0.02 + 0.98 * x ** 5, fantome: () => 0.45 },
+  effondrement: { y: (x) => 0.02 + 0.95 * bosse(x, 0.33, 0.15) },
+  explosion: { y: (x) => (x < 0.25 ? 0.12 - 0.2 * x : 0.07 + (0.93 * (Math.exp(6 * (x - 0.25)) - 1)) / (Math.exp(4.5) - 1)) },
+  plateau: { y: (x) => 0.02 + 0.6 * monte(x, 0.2, 25) + 0.3 * bosse(x, 0.32, 0.12) },
+  regimes: { y: (x) => 0.02 + 0.8 * monte(x, 0.25, 20), fantome: (x) => 0.02 + 0.9 * bosse(x, 0.33, 0.13) },
+  epargne: { y: (x) => 0.35 + 0.6 * Math.exp(-4 * x), fantome: (x) => 0.04 + 0.92 * Math.exp(-5 * x) },
+  progres: { y: (x) => 0.02 + 0.95 * bosse(x, 0.48, 0.24), fantome: (x) => 0.02 + 0.5 * bosse(x, 0.33, 0.14) },
+  partage: { y: (x) => 0.02 + 0.9 * bosse(x, 0.42, 0.22), fantome: (x) => 0.02 + 0.3 * bosse(x, 0.42, 0.22) },
+  logistique: { y: (x) => 0.08 + 0.86 * monte(x, 0.38, 11) },
+  substitution: { y: (x) => 0.02 + 0.9 * bosse(x, 0.6, x < 0.6 ? 0.25 : 0.35), fantome: (x) => 0.02 + 0.5 * bosse(x, 0.36, 0.17) },
+  innovation: { y: (x) => 0.04 + 0.92 * x ** 2.2, fantome: (x) => 0.04 + 0.45 * bosse(x, 0.5, 0.25) },
+  minimum: { y: (x) => 0.04 + 0.5 * monte(x, 0.3, 18) + 0.2 * bosse(x, 0.42, 0.1), fantome: (x) => 0.04 + 0.92 * x ** 2.2 },
 };
 
 export function silhouette(nom) {

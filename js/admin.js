@@ -5,6 +5,7 @@
 
 import { AIDES } from "./aides.js";
 import { MISSIONS } from "./objectifs.js";
+import { horizon } from "./chart.js";
 import { lireRelais, relaisDe, demander } from "./albert.js";
 import { connecter, urlWs, serveurDe, nomAuto } from "./session.js";
 import { simulate, systemTex, enCouleur, estEtat, migrer, VERSION } from "./model.js";
@@ -177,7 +178,7 @@ function connecterServeur() {
 // ---------- aperçus : courbes et équations ----------
 
 // une couleur par brique de la bibliothèque, les briques libres en gris (pointillés pour les distinguer)
-const TEINTES = { C: "var(--petrole)", R: "var(--brique)", A: "var(--ocre)", K: "var(--texte-2)" };
+const TEINTES = { C: "var(--petrole)", Y: "var(--petrole)", S: "var(--brique)", A: "var(--ocre)", K: "var(--texte-2)" };
 const caches = new Map();
 
 function apercu(s) {
@@ -189,14 +190,16 @@ function apercu(s) {
   else {
     let res = null, err = null;
     try { res = simulate(m); } catch (e) { err = e.message; }
-    const etats = m.nodes.filter((n) => estEtat(n, m) || n.lib === "C");
-    let courbes = "";
+    const etats = m.nodes.filter((n) => estEtat(n, m) || (n.lib === "C" && !m.nodes.some((x) => x.lib === "Y")));
+    let courbes = "", ans = 200;
     if (res) {
-      const W = 300, H = 74, n = res.t.length;
+      const W = 300, H = 74;
+      ans = horizon(res.t, etats.map((x) => res.series[x.id]).filter(Boolean)); // une grandeur qui s'emballe écraserait le reste
+      const n = res.t.findIndex((x) => x >= ans - 1e-9) + 1;
       const traits = etats.map((x, j) => {
         const y = res.series[x.id];
         if (!y) return "";
-        const hi = Math.max(...y.map((v) => (Number.isFinite(v) ? Math.abs(v) : 0))) || 1;
+        const hi = Math.max(...y.slice(0, n).map((v) => (Number.isFinite(v) ? Math.abs(v) : 0))) || 1;
         let d = "";
         for (let i = 0; i < n; i += 2) {
           if (!Number.isFinite(y[i])) continue;
@@ -208,7 +211,7 @@ function apercu(s) {
       courbes = `<svg class="apercu-svg" viewBox="0 0 300 74" preserveAspectRatio="none" aria-hidden="true">
         <line x1="0" x2="300" y1="71" y2="71"/>${traits}</svg>
         <span class="apercu-legende">${etats.map((x) => `<span><i style="background:${TEINTES[x.lib] ?? "var(--texte-2)"}"></i>${esc(x.nom)}</span>`).join("")}
-          <span class="apercu-note">chacune à son échelle, 200 ans</span></span>`;
+          <span class="apercu-note">chacune à son échelle, ${ans} ans</span></span>`;
     } else courbes = `<span class="apercu-vide">Simulation impossible${err ? ` : ${esc(err)}` : ""}</span>`;
     let eqs = "";
     // dX/dt écrit Ẋ : la fraction, en ligne, serait illisible à cette taille

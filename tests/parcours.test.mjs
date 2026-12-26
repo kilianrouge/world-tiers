@@ -1,95 +1,67 @@
-// Le parcours guidé joué comme un élève : chaque étape est atteinte par ses gestes, pas avant.
+// Chaque étape accepte plusieurs écritures de la même idée, et refuse les contresens.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { simulate, addNode, addLink, initialModel, setEquation, getNode } from "../js/model.js";
-import { evaluer, MISSIONS } from "../js/objectifs.js";
+import { simulate, addLink, initialModel, setEquation, getNode, estEtat } from "../js/model.js";
+import { evaluer, preparer, MISSIONS, FORMES } from "../js/objectifs.js";
+import { modeleEtape } from "../js/etapes.js";
 
-const n = (id) => MISSIONS.findIndex((M) => M.id === id);
-const ok = (m, id) => evaluer(m, simulate(m), n(id));
-const eq = (m, id, texte) => setEquation(m, getNode(m, id), texte);
-
-test("le parcours, geste par geste", () => {
-  const m = initialModel();
-  assert.ok(!ok(m, "croissance"), "C seule, constante");
-  // 1. la boucle de C, puis son équation : r C
-  addLink(m, { from: "C", to: "C" });
-  assert.ok(!ok(m, "croissance"), "la boucle seule ne fait rien");
-  eq(m, "C", "r C");
-  assert.equal(m.params["p:r"].label, "Taux de croissance (consommation)");
-  assert.ok(ok(m, "croissance"));
-
-  // 2. la ressource, C → R, et l'équation de R : -C
-  addNode(m, "R");
-  assert.ok(!ok(m, "ressource"));
-  addLink(m, { from: "C", to: "R" });
-  eq(m, "R", "-C");
-  assert.ok(ok(m, "ressource"));
-  assert.ok(!ok(m, "pic"), "pas de rétroaction : C croît toujours");
-
-  // 3. R → C, plafond k R : pic puis déclin
-  addLink(m, { from: "R", to: "C" });
-  assert.ok(!ok(m, "pic"), "la flèche seule ne change rien : R n'est pas encore dans l'équation");
-  eq(m, "C", "r C (1 - C/(k R))");
-  assert.deepEqual([m.params["p:k"].label, m.params["p:k"].value], ["Part du stock extractible chaque année (ressource)", 0.05]);
-  assert.ok(ok(m, "pic"));
-
-  // 5. ressource renouvelable : C₀ = 0, R₀ = 100 ; g R s'emballe, le plafond R_max stabilise
-  m.params["C.base"].value = 0;
-  m.params["R.init"].value = 100;
-  addLink(m, { from: "R", to: "R" });
-  eq(m, "R", "g R - C");
-  assert.equal(m.params["p:g"].label, "Taux de régénération (ressource)");
-  assert.ok(!ok(m, "renouvelable"), "g R : croissance sans fin");
-  for (const forme of ["g R (1 - R/R_max) - C", "g (R_max - R) - C", "g R (1 - R/Rmax) - C"]) {
-    eq(m, "R", forme);
-    assert.deepEqual([m.params["p:R_max"].value, m.params["p:R_max"].label], [1000, "Capacité du milieu (ressource)"],
-      "R_max calé sur la ressource intacte, pas sur R₀ = 100");
-    assert.ok(ok(m, "renouvelable"), forme);
-  }
-
-  // 6. stabiliser : on remet de la consommation, ressource intacte
-  eq(m, "R", "g R (1 - R/R_max) - C");
-  m.params["C.base"].value = 1;
-  m.params["R.init"].value = 1000;
-  assert.ok(ok(m, "stabiliser"));
-  eq(m, "R", "g (R_max - R) - C");
-  assert.ok(ok(m, "stabiliser"), "les deux formes stabilisent avec les valeurs proposées");
-
-  // 7. progrès technique, ressource non renouvelable
-  eq(m, "R", "-C");
-  assert.ok(ok(m, "pic"));
-  addNode(m, "A");
-  addLink(m, { from: "A", to: "A" });
-  eq(m, "A", "a A");
-  assert.equal(m.params["p:a"].label, "Progrès technique (par an)");
-  assert.ok(!ok(m, "progres"), "A n'agit encore sur rien");
-  addLink(m, { from: "A", to: "C" });
-  addLink(m, { from: "A", to: "R" });
-  eq(m, "C", "r C (1 - C/(k A R))");
-  eq(m, "R", "-C/A");
-  assert.ok(ok(m, "progres"));
-  assert.ok(!ok(m, "pression"), "pas encore de variable intermédiaire");
-
-  // 7. la même dynamique, en passant par une variable intermédiaire P = C/(k A R)
-  const P = addNode(m, null, 0, 0, { nom: "Pression", tex: "P", kind: "aux" });
-  for (const s of ["C", "A", "R"]) addLink(m, { from: s, to: "P" });
-  setEquation(m, P, "C/(k A R)");
-  assert.ok(!ok(m, "pression"), "P existe mais C ne l'utilise pas");
-  const avant = simulate(m).series.C;
-  addLink(m, { from: "P", to: "C" });
-  eq(m, "C", "r C (1 - P)");
-  assert.ok(ok(m, "pression"));
-  assert.ok(ok(m, "progres"), "A agit sur C à travers P");
-  const apres = simulate(m).series.C;
-  assert.ok(Math.abs(apres.at(-1) - avant.at(-1)) < 1e-6 * Math.max(1, avant.at(-1)), "même simulation qu'en un seul bloc");
+// à la solution de l'étape, on remplace des équations ; + : flèches en plus
+const VARIANTES = {
+  constante: { oui: [{ C: "0.1" }, { C: "r C" }], non: [{ C: "-b" }] },
+  exponentielle: { oui: [{ C: "0.05 C" }, { C: "g*C" }], non: [{ C: "b" }, { C: "-r C" }] },
+  puiser: { oui: [{ S: "-k C" }], non: [{ S: "C" }] },
+  capacite: { oui: [{ Q: "0.05 S" }, { Q: "k S" }, { Q: "S/T" }], non: [{ Q: "S" }] },
+  pression: { oui: [{ P: "C/(e S)", "+": [["S", "P"]] }], non: [{ P: "Q/C" }, { P: "C - Q" }] },
+  freiner: { oui: [{ C: "r C - r P C" }, { C: "r (1 - P) C" }, { C: "r C (1 - P^2)" }, { C: "r C (1 - C/Q)", "+": [["Q", "C"]] }],
+    non: [{ C: "r C" }, { C: "r C/(1 + P)" }, { C: "r C - P" }] },
+  regeneration: { oui: [{ S: "g S (1 - S/S_0) - C" }, { S: "g (S_0 - S) - C" }], non: [{ S: "-C - g S" }] },
+  plafond: { oui: [{ S: "g S (1 - S/S_0) - C" }, { S: "g S (1 - S/S_max) - C" }, { S: "g (S_max - S) - C" }, { S: "g S_0 - g S - C" }],
+    non: [{ S: "g S - C" }, { S: "g (S - S_0) - C" }] },
+  efficacite: { oui: [{ R: "C/A" }], non: [{ R: "C A" }, { R: "C" }] },
+  rebond: { oui: [{ Q: "e S A" }, { Q: "e A^gamma S" }], non: [{ Q: "e S/A" }] },
+  investir: { oui: [{ I: "s Y", C: "(1 - s) Y" }, { I: "0.2 Y", C: "0.8 Y" }, { I: "Y - C", C: "c Y", "-": ["I", "C"], "+": [["C", "I"]] }], non: [{ C: "Y" }] },
+  accumuler: { oui: [{ K: "I - d K" }, { K: "i Y - d K", "+": [["Y", "K"]] }], non: [{ K: "I" }, { K: "I + d K" }] },
+  extraire: { oui: [{ R: "e S P" }], non: [{ R: "P Q/A", "+": [["Q", "R"], ["A", "R"]] }] },
+  substituer: { oui: [{ Q: "A K^0.6 (e S)^0.4" }, { Q: "A K^a_K (e S)^(1 - a_K)" }], non: [{ Q: "A K e S" }, { Q: "A (K + e S)" }] },
+  innover: { oui: [{ A: "a P A" }, { A: "(a + b P) A" }], non: [{ A: "a A" }, { A: "-beta P A" }] },
+  minimum: { oui: [{ Q: "min(e S/m, A K^alpha (e S)^(1 - alpha))" }, { Q: "min(A K^alpha (e S)^(1 - alpha), S/T)" }],
+    non: [{ Q: "min(A K^alpha (e S)^(1 - alpha), Q_max)" }] },
+};
+MISSIONS.forEach((M, k) => {
+  if (M.regimes) return;
+  test(`étape ${k + 1}, ${M.id} : écritures acceptées et refusées`, () => {
+    for (const attendu of ["oui", "non"]) for (const v of VARIANTES[M.id][attendu]) {
+      const m = modeleEtape(k, true);
+      if (v["-"]) m.links = m.links.filter((L) => !(L.from === v["-"][0] && L.to === v["-"][1]));
+      for (const [from, to] of v["+"] ?? []) addLink(m, { from, to });
+      for (const [id, texte] of Object.entries(v)) if (id.length === 1 && /[A-Z]/.test(id)) setEquation(m, getNode(m, id), texte);
+      const res = simulate(m);
+      assert.deepEqual(res.bad, [], JSON.stringify(v));
+      assert.equal(evaluer(m, res, k), attendu === "oui", JSON.stringify(v));
+    }
+  });
 });
 
 test("croître exige la boucle de C, pas seulement une équation qui monte", () => {
   const m = initialModel();
-  eq(m, "C", "0.1");
-  assert.ok(!ok(m, "croissance"));
+  setEquation(m, getNode(m, "C"), "0.1");
+  assert.ok(!evaluer(m, simulate(m), 0));
 });
 
-test("chaque étape a un titre, une consigne et une silhouette", () => {
-  for (const M of MISSIONS) assert.ok(M.titre && M.detail && M.forme && M.indice && M.ensuite, M.id);
+test("à l'étape 12, C devient Y dans les équations de l'élève, même écrites autrement", () => {
+  const m = modeleEtape(10, true);
+  setEquation(m, getNode(m, "C"), "z C - z C P");
+  const avant = simulate(m).series.C;
+  assert.ok(!preparer(m, 10), "pas avant l'étape 12");
+  assert.ok(preparer(m, 11));
+  assert.equal(getNode(m, "Y").expr, "z Y - z Y P");
+  assert.equal(getNode(m, "R").expr, "Y/A");
+  assert.ok(estEtat(getNode(m, "Y"), m) && !getNode(m, "C"));
+  assert.deepEqual([...simulate(m).series.Y], [...avant]);
+  assert.ok(!preparer(m, 11), "une seule fois");
+});
+
+test("chaque étape a un titre, une consigne, des indices et une silhouette", () => {
+  for (const M of MISSIONS) assert.ok(M.titre && M.detail && FORMES[M.forme] && M.indices.length && M.ensuite, M.id);
+  assert.equal(new Set(MISSIONS.map((M) => M.id)).size, MISSIONS.length);
 });

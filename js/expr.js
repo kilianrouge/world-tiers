@@ -203,6 +203,27 @@ export function surligner(src, voc, { reserves } = {}) {
   return out;
 }
 
+/**
+ * L'équation où une brique change de nom : brique (id), sa valeur initiale (pid) et sa dérivée prennent les noms
+ * de « nouveau » ({ nom, nom0 }) ; tout le reste du texte est gardé tel quel. ancien : son nom tapé (cité sans flèche).
+ */
+export function renommer(src, voc, { id, pid, ancien, nouveau, reserves }) {
+  if (!src) return src;
+  if (estLatex(src)) src = deLatex(src).replace(/\s+/g, " ").trim();
+  const toks = tokenize(src, voc, { nouveaux: true, reserves, tolerant: true });
+  let out = "", pos = 0;
+  toks.forEach((t, k) => {
+    const ref = t.t === "sym" ? t.v.ref : null;
+    const nom = ref?.id === id && !ref.pid ? nouveau.nom : ref?.pid && ref.pid === pid ? nouveau.nom0
+      : ref?.der === id ? `d${nouveau.nom}/dt` : t.t === "horslien" && t.nom === ancien ? nouveau.nom : null;
+    if (!nom) return;
+    const texte = src.slice(t.deb, k + 1 < toks.length ? toks[k + 1].deb : src.length);
+    out += src.slice(pos, t.deb) + nom;
+    pos = t.deb + texte.replace(/\s+$/, "").length;
+  });
+  return out + src.slice(pos);
+}
+
 /** Analyse une expression ; lève une erreur en français si elle est incorrecte. */
 export function parse(src, voc, { holes = false, nouveaux = false, reserves, pasRelie } = {}) {
   const toks = tokenize(src, voc, { nouveaux, reserves, pasRelie });

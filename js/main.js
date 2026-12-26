@@ -3,22 +3,22 @@
 import { LIB } from "./library.js";
 import { simulate, addNode, addLink, getNode, getLink, removeNode, removeLink, equations, systemTex, fmtNum,
   initialModel, VERSION, parseNode, setEquation, nodeVocabulary, usedParams, syncParams, polarites, enCouleur,
-  reserves, estEtat, utilise, migrer, paramsDe, valeurInitiale } from "./model.js";
+  reserves, estEtat, utilise, migrer, paramsDe, valeurInitiale, posDe } from "./model.js";
 import { plage } from "./calibrage.js";
 import { lireRelais, relaisDe, question, demander } from "./albert.js";
 import { serveurDe, connecter, urlWs, nomAuto, SITE } from "./session.js";
 import { modeleEtape } from "./etapes.js";
 import { NOMS_FONCTIONS, surligner, toTex } from "./expr.js";
-import { MISSIONS, evaluer, silhouette } from "./objectifs.js";
+import { MISSIONS, evaluer, regimeVu, preparer, silhouette } from "./objectifs.js";
 import { lireAides } from "./aides.js";
 import { createCanvas } from "./canvas.js";
-import { drawChart } from "./chart.js";
+import { drawChart, horizon } from "./chart.js";
 import { shareUrl, readHash, latexDocument, download } from "./share.js";
 import { icone, poserIcones } from "./icones.js";
 
 const KEY = `world-tiers:modele:v${VERSION}`;
 const KEY_MODE = "world-tiers:mode";
-const KEY_PARCOURS = "world-tiers:parcours:v2";
+const KEY_PARCOURS = "world-tiers:parcours:v3"; // v3 : les 18 étapes
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const mobile = () => matchMedia("(max-width: 860px)").matches;
@@ -90,14 +90,18 @@ function load() {
   try {
     const m = JSON.parse(localStorage.getItem(KEY));
     if (m?.v === VERSION && Array.isArray(m.nodes)) { syncParams(m); return m; }
-    // un modèle d'une version précédente : la variable intermédiaire devient une variable (sans boucle)
-    const v6 = migrer(JSON.parse(localStorage.getItem("world-tiers:modele:v6")));
-    if (v6) return v6;
+    // un modèle d'une version précédente est repris, avec les noms d'aujourd'hui (la ressource s'appelle S)
+    for (const v of [7, 6]) {
+      const repris = migrer(JSON.parse(localStorage.getItem(`world-tiers:modele:v${v}`)));
+      if (!repris) continue;
+      if (parcoursVisible()) setTimeout(() => toast("Le parcours a changé : votre modèle est repris. « Recommencer » repart de l'étape 1.", 6000), 300);
+      return repris;
+    }
     // version 5 (un terme par flèche) : ses termes deviennent des équations
     const ancien = migrer(JSON.parse(localStorage.getItem("world-tiers:modele:v5")));
     if (ancien) { setTimeout(() => toast("Votre modèle a été repris : les termes des flèches forment maintenant l'équation de chaque brique.", 5000), 300); return ancien; }
   } catch { /* stockage indisponible */ }
-  return initialModel();
+  return S.parcours && S.mode === "guide" ? modeleEtape(S.parcours.n) : initialModel(); // ?etape=5 : le modèle de départ de l'étape
 }
 const save = () => {
   if (PROJECTION) return;
@@ -126,7 +130,7 @@ function recompute() {
 function chargerParcours() {
   let p = null;
   try { p = JSON.parse(localStorage.getItem(KEY_PARCOURS)); } catch { /* rien */ }
-  p = { n: 0, faits: [], replie: false, ...(p ?? {}) };
+  p = { n: 0, faits: [], regimes: {}, replie: false, ...(p ?? {}) };
   const url = new URLSearchParams(location.search);
   const q = +(url.get("etape") ?? url.get("mission"));
   if (q >= 1 && q <= MISSIONS.length) p.n = q - 1;
@@ -194,11 +198,16 @@ function revenir() {
 }
 const parcoursVisible = () => !!S.parcours && (S.mode === "guide" || imposee() !== null);
 
-let reussite = false, indiceVu = null;
+// glisse : un curseur est en train de bouger ; un avenir ne compte que là où l'élève s'arrête
+let reussite = false, glisse = false, indices = { id: null, n: 0 };
 function verifierMission() {
   if (!parcoursVisible()) return;
-  const P = S.parcours, M = MISSIONS[P.n];
-  if (evaluer(S.m, S.res, P.n) && !P.faits.includes(M.id)) { P.faits.push(M.id); reussite = true; sauverParcours(); }
+  const P = S.parcours, M = MISSIONS[P.n], vus = (P.regimes ??= {})[M.id] ?? [];
+  if (M.regimes && !glisse) {
+    const r = regimeVu(S.m, S.res, P.n);
+    if (r && !vus.includes(r)) { P.regimes[M.id] = [...vus, r]; sauverParcours(); }
+  }
+  if (!P.faits.includes(M.id) && evaluer(S.m, S.res, P.n, P.regimes[M.id])) { P.faits.push(M.id); reussite = true; sauverParcours(); }
   renderMission();
 }
 
@@ -207,7 +216,8 @@ function renderMission() {
   const P = S.parcours;
   box.hidden = !parcoursVisible();
   if (box.hidden) return;
-  const M = MISSIONS[P.n], fait = P.faits.includes(M.id);
+  const M = MISSIONS[P.n], fait = P.faits.includes(M.id), vus = P.regimes?.[M.id] ?? [];
+  if (indices.id !== M.id) indices = { id: M.id, n: 0 };
   const v = visibles(), k = v.indexOf(P.n), impose = imposee() !== null, suivante = v.find((i) => i > P.n);
   box.classList.toggle("accomplie", fait);
   box.innerHTML = `<header class="mission-tete">
@@ -216,8 +226,10 @@ function renderMission() {
     </header>
     ${P.replie ? "" : `<div class="mission-corps${AIDE.silhouette ? "" : " sans-silhouette"}">${AIDE.silhouette ? silhouette(M.forme) : ""}
       <div><p class="mission-titre">${esc(M.titre)}</p><p class="mission-detail">${esc(M.detail)}</p>
-      ${AIDE.indices && !fait ? (indiceVu === M.id ? `<p class="mission-indice">${esc(M.indice)}</p>`
-        : `<button class="btn lien" data-indice>Indice</button>`) : ""}</div></div>
+      ${M.regimes ? `<ul class="mission-regimes">${M.regimes.map((r) => `<li class="${vus.includes(r.id) ? "vu" : ""}">${
+        vus.includes(r.id) ? icone("coche") : `<i aria-hidden="true"></i>`}${esc(r.nom)}</li>`).join("")}</ul>` : ""}
+      ${AIDE.indices && !fait ? M.indices.slice(0, indices.n).map((t) => `<p class="mission-indice">${esc(t)}</p>`).join("")
+        + (indices.n < M.indices.length ? `<button class="btn lien" data-indice>${indices.n ? "Indice suivant" : "Indice"}</button>` : "") : ""}</div></div>
     <footer class="mission-pied">${fait
       ? `<span class="mission-ok">${icone("coche")}Étape franchie</span><p class="mission-ensuite">${esc(M.ensuite)}</p>
          ${suivante !== undefined ? `<button class="btn principal" data-suivante>Étape suivante</button>`
@@ -227,10 +239,21 @@ function renderMission() {
         MISSIONS[P.avant.n] ? ` (${esc(MISSIONS[P.avant.n].titre.toLowerCase())})` : ""} et à mon modèle</button>` : ""}
     </footer>`}`;
   if (reussite) { box.classList.remove("reussie"); void box.offsetWidth; box.classList.add("reussie"); reussite = false; }
-  const aller = (k) => { P.n = k; sauverParcours(); verifierMission(); };
+  const aller = (k) => {
+    P.n = k;
+    const avant = JSON.stringify(S.m);
+    if (preparer(S.m, k)) { // la consommation C devient la production Y
+      S.hist.push(avant); S.fut = [];
+      S.sel = null; S.ghost = null;
+      refresh();
+      toast("La brique C s'appelle maintenant Y : la production.", 5000);
+    }
+    sauverParcours();
+    verifierMission();
+  };
   $("[data-replier]", box).addEventListener("click", () => { P.replie = !P.replie; sauverParcours(); renderMission(); });
   $("[data-suivante]", box)?.addEventListener("click", () => aller(suivante));
-  $("[data-indice]", box)?.addEventListener("click", () => { indiceVu = M.id; renderMission(); });
+  $("[data-indice]", box)?.addEventListener("click", () => { indices.n++; renderMission(); });
   $("[data-revenir]", box)?.addEventListener("click", () => { revenir(); sauverParcours(); refresh(); cv.recenter(); });
   $("[data-recommencer]", box)?.addEventListener("click", () => recommencer(false));
 }
@@ -347,7 +370,10 @@ function insets() {
   const insp = $("#inspecteur");
   const open = !insp.hidden;
   if (mobile()) return { top: 60, right: 12, bottom: (open ? insp.getBoundingClientRect().height : 0) + 60, left: 12 };
-  return { top: 70, right: (open ? insp.getBoundingClientRect().width + 28 : 0) + 20, bottom: 64, left: 20 };
+  const right = (open ? insp.getBoundingClientRect().width + 28 : 0) + 20;
+  // le schéma se cadre à droite de la carte de l'étape, s'il reste assez de place
+  const carte = $("#mission"), bord = !carte.hidden && !S.parcours?.replie ? carte.getBoundingClientRect().right + 16 : 20;
+  return { top: 70, right, bottom: 64, left: innerWidth - right - bord > 560 ? bord : 20 };
 }
 
 const cv = createCanvas($("#canvas"), {
@@ -473,7 +499,7 @@ function recevoirProjection(e) {
   const k = e.data.etape;
   if (Number.isInteger(k) && MISSIONS[k]) {
     modeImpose = "guide";
-    S.parcours = { n: k, faits: [], replie: false };
+    S.parcours = { n: k, faits: [], regimes: {}, replie: false };
   } else {
     modeImpose = "libre";
     S.parcours = null;
@@ -482,7 +508,7 @@ function recevoirProjection(e) {
   setMode(modeImpose);
   if (e.data.recentrer) premiereProjection = true;
   let m = e.data.modele;
-  if (m?.v === 5 || m?.v === 6) m = migrer(m);
+  if (m?.v >= 5 && m.v < VERSION) m = migrer(m);
   if (!m || m.v !== VERSION || !Array.isArray(m.nodes)) { S.m = initialModel(); S.m.nodes = []; }
   else { S.m = m; syncParams(S.m); }
   S.hist = []; S.fut = []; S.ghost = null;
@@ -529,8 +555,8 @@ function appliquerAlbert(pid, role, r, annoncer) {
   const P = S.m.params[pid];
   if (!P || P.role !== role || P.touche) return; // déplacé ou réglé entre-temps
   // garde-fou : une forme reconnue (taux, plafond…) a une valeur sûre ; si Albert s'en écarte de plus d'un
-  // facteur 10, on garde la valeur locale (et la légende d'Albert), dans une plage qui la contient
-  if (P.sur !== false && P.value && !(Math.abs(r.value / P.value) <= 10 && Math.abs(r.value / P.value) >= 0.1)) {
+  // facteur 10, ou si la valeur est celle du modèle visé (fixe), on garde la valeur locale (et la légende d'Albert), dans une plage qui la contient
+  if (P.sur !== false && P.value && !(!P.fixe && Math.abs(r.value / P.value) <= 10 && Math.abs(r.value / P.value) >= 0.1)) {
     r = { ...r, value: P.value, pct: P.pct, min: Math.min(P.min, r.min), max: Math.max(P.max, r.max), step: P.step };
     if (r.pct && r.max > 1) r.max = Math.max(1, P.value);
   }
@@ -563,11 +589,13 @@ function libMatch(nom, t) {
   return Object.keys(LIB).find((k) => !getNode(S.m, k) &&
     ((t && sameTex(LIB[k].tex, t)) || (nom && LIB[k].nom.toLowerCase() === nom.trim().toLowerCase())));
 }
-const suggestions = () => Object.keys(LIB).filter((k) => !getNode(S.m, k));
+// la production Y n'est pas proposée tant que C en tient lieu : C devient Y d'elle-même à l'étape 12
+const suggestions = () => Object.keys(LIB).filter((k) => !getNode(S.m, k)
+  && !(k === "Y" && S.mode === "guide" && S.m.nodes.some((n) => n.lib === "C" && estEtat(n, S.m))));
 
 function placeNode(k, custom, at) {
   snapshot();
-  const [x, y] = cv.freeSpot(at ?? (k && LIB[k].pos));
+  const [x, y] = cv.freeSpot(at ?? (k && posDe(S.m, LIB[k])));
   const node = k ? addNode(S.m, k, x, y) : addNode(S.m, null, x, y, custom);
   closeSheet();
   S.sel = { type: "node", id: node.id };
@@ -893,7 +921,11 @@ function drawCurrentChart() {
   const n = chartNode();
   alerteModele();
   if (!host || !n || !S.res) return;
-  drawChart(host, { t: S.res.t, y: S.res.series[n.id], ghost: S.ghost, log: false });
+  // la capacité se lit à côté de ce que l'on consomme (ou produit) ; la pression, par rapport à 1
+  const act = n.lib === "Q" && (getNode(S.m, "Y") ?? getNode(S.m, "C"));
+  drawChart(host, { t: S.res.t, y: S.res.series[n.id], ghost: S.ghost, log: false,
+    fin: horizon(S.res.t, S.m.nodes.filter((x) => estEtat(x, S.m)).map((x) => S.res.series[x.id])),
+    avec: act ? { y: S.res.series[act.id], nom: act.nom } : null, seuil: n.lib === "P" ? 1 : null });
   const lg = $(".legende-fantome");
   if (lg) lg.hidden = !S.ghost;
 }
@@ -993,6 +1025,7 @@ function bindSliders(root) {
     inp.addEventListener("keydown", grab);
     inp.addEventListener("input", () => {
       grab();
+      glisse = true;
       const pid = inp.dataset.p, p = S.m.params[pid];
       p.value = +inp.value;
       p.touche = true; // gardé même si un terme cesse de l'utiliser
@@ -1005,7 +1038,7 @@ function bindSliders(root) {
       recompute();
       drawCurrentChart();
     });
-    inp.addEventListener("change", () => { touched = false; save(); });
+    inp.addEventListener("change", () => { touched = false; glisse = false; verifierMission(); save(); });
   });
 }
 
@@ -1091,6 +1124,7 @@ function recommencer(demander = true) {
   S.m = initialModel();
   S.sel = null; S.ghost = null; S.res = null;
   S.parcours.faits = [];
+  S.parcours.regimes = {};
   S.parcours.n = visibles()[0] ?? 0;
   sauverParcours();
   refresh();

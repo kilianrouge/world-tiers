@@ -13,11 +13,11 @@
 import { LIB } from "./library.js";
 import { integrate } from "./solver.js";
 import { calibrate } from "./calibrage.js";
-import { vocabulary, parse, toTex, toFn, refs, symboles, plainName, additifs } from "./expr.js";
+import { vocabulary, parse, toTex, toFn, refs, symboles, plainName, additifs, renommer } from "./expr.js";
 
 export const T_END = 200;
 export const DT_OUT = 0.5;
-export const VERSION = 7;
+export const VERSION = 8;
 const AUTO = "p:"; // préfixe des paramètres nés d'une équation : p:g, p:R_max
 
 // ---------- Construction ----------
@@ -50,6 +50,9 @@ export function customTemplate({ nom, tex, kind }) {
   return t;
 }
 
+/** La place par défaut d'une brique de la bibliothèque, dans ce schéma. */
+export const posDe = (m, L) => (L?.pos2 && getNode(m, "Y") ? L.pos2 : L?.pos);
+
 /** Ajoute une brique : clé de bibliothèque, ou gabarit {nom, tex, kind} pour une brique libre. */
 export function addNode(m, key, x, y, custom = null) {
   const L = custom ? customTemplate(custom) : LIB[key];
@@ -61,7 +64,7 @@ export function addNode(m, key, x, y, custom = null) {
     for (let k = 2; getNode(m, id) || LIB[id]; k++) id = `${root}${k}`;
   } else if (getNode(m, key)) return null;
   const n = { id, lib: custom ? null : key, kind: L.kind, tex: L.tex, nom: L.nom,
-    x: x ?? L.pos?.[0] ?? 0, y: y ?? L.pos?.[1] ?? 0, params: {}, expr: "" };
+    x: x ?? posDe(m, L)?.[0] ?? 0, y: y ?? posDe(m, L)?.[1] ?? 0, params: {}, expr: "" };
   if (L.kind === "var" && L.base) n.params.base = mkParam(m, `${id}.base`, L.base); // le prix, le coût : pas de valeur initiale
   if (L.kind === "stock") n.params.init = mkParam(m, `${id}.init`, L.init);
   m.nodes.push(n);
@@ -128,6 +131,36 @@ export function removeNode(m, id) {
   for (const pid of Object.values(n.params)) delete m.params[pid];
   m.nodes = m.nodes.filter((x) => x.id !== id);
   syncParams(m);
+}
+
+/**
+ * Une brique en devient une autre de la bibliothèque (la consommation C devient la production Y) : même place,
+ * mêmes flèches, même équation et mêmes réglages ; son nom change partout. Renvoie { node } ou { err }.
+ */
+export function renommerBrique(m, id, cle) {
+  const n = getNode(m, id), L = LIB[cle], nom = plainName(L?.tex ?? "");
+  if (!n || !L) return { err: "Brique introuvable." };
+  if (getNode(m, cle) || m.nodes.some((x) => x !== n && plainName(x.tex) === nom)) return { err: `Le symbole ${nom} est déjà utilisé.` };
+  if (m.params[AUTO + nom]) return { err: `${nom} est déjà le nom d'un paramètre : renommez-le d'abord.` };
+  const pid = n.params.init ?? n.params.base, modele = L.init ?? L.base, slot = L.init ? "init" : "base";
+  const res = reserves(m), ancien = plainName(n.tex);
+  const textes = m.nodes.map((x) => renommer(x.expr, nodeVocabulary(m, x), { id, pid, ancien, reserves: res,
+    nouveau: { nom, nom0: modele ? plainName(modele.tex) : nom } }));
+  m.nodes.forEach((x, i) => { x.expr = textes[i]; });
+  if (pid && m.params[pid]) {
+    const P = m.params[pid];
+    delete m.params[pid];
+    n.params = {};
+    if (modele) {
+      n.params[slot] = `${cle}.${slot}`;
+      m.params[`${cle}.${slot}`] = { ...P, tex: modele.tex, label: modele.label };
+    }
+  }
+  Object.assign(n, { id: cle, lib: cle, tex: L.tex, nom: L.nom, kind: L.kind });
+  for (const l of m.links) { if (l.from === id) l.from = cle; if (l.to === id) l.to = cle; }
+  for (const P of Object.values(m.params)) if (P.brique === id) P.brique = cle;
+  syncParams(m, null, { garder: true });
+  return { node: n };
 }
 
 /** Les briques dont une flèche arrive sur id. */
@@ -247,12 +280,15 @@ const reglage = (P) => Object.fromEntries(["value", "min", "max", "step", "pct",
  * Crée les paramètres des noms nouveaux et retire ceux qu'aucune équation n'utilise plus.
  * Légende, valeur et plage suivent la place du paramètre dans l'équation (calibrage.js) : s'il change de
  * place, il est recalibré ; à la même place, il garde le réglage de l'élève (curseur, valeur saisie).
+ * Un paramètre cité par plusieurs briques (e dans Q et dans R) suit celle où il est né, tant qu'elle le cite.
+ * garder : une brique vient de changer de nom ; les places sont relues, les réglages gardés.
  */
-export function syncParams(m, nFirst = null) {
+export function syncParams(m, nFirst = null, { garder = false } = {}) {
   const noeuds = {};
   for (const n of m.nodes) {
     const lib = n.lib && LIB[n.lib], ref = lib && (lib.ref ?? (lib.init ?? lib.base)?.value);
-    noeuds[n.id] = { nom: n.nom, kind: n.kind, x0: estEtat(n, m) ? valeurInitiale(m, n) : null, ref, rapport: lib?.rapport };
+    noeuds[n.id] = { nom: n.nom, kind: n.kind, x0: estEtat(n, m) ? valeurInitiale(m, n) : null, ref, rapport: lib?.rapport,
+      part: lib?.part, minimum: lib?.minimum, delai: lib?.delai, exposant: lib?.exposant };
   }
   const nodes = [...m.nodes];
   if (nFirst) nodes.sort((a, b) => (b === nFirst) - (a === nFirst));
@@ -262,15 +298,17 @@ export function syncParams(m, nFirst = null) {
     const get = (p, sous = {}) => (r) => r.der ? 0 : r.pid === pid ? p : r.pid ? m.params[r.pid]?.value ?? 1
       : r.id in sous ? sous[r.id] : estEtat(getNode(m, r.id), m) ? valeurInitiale(m, getNode(m, r.id)) : 1;
     const c = calibrate({ e, pid, noeuds, val: (x, sous) => { const fn = toFn(x); return (p) => fn(get(p, sous)); },
-      B: { id: B.id, nom: B.nom, kind: B.kind, inter: !estEtat(B, m), x0: noeuds[B.id].x0, ...(B.lib ? { taux: LIB[B.lib].taux, perte: LIB[B.lib].perte, apport: LIB[B.lib].apport, coef: LIB[B.lib].coef } : {}) } });
-    poser(pid, s.tex, c);
+      B: { id: B.id, nom: B.nom, kind: B.kind, inter: !estEtat(B, m), x0: noeuds[B.id].x0, taux: LIB[B.lib]?.taux, perte: LIB[B.lib]?.perte, apport: LIB[B.lib]?.apport, coef: LIB[B.lib]?.coef, induit: LIB[B.lib]?.induit } });
+    poser(pid, s.tex, c, B.id);
   };
-  for (const B of nodes) {
-    const { e } = parseNode(m, B);
-    if (!e) continue;
+  const lues = nodes.map((B) => [B, parseNode(m, B).e]).filter(([, e]) => e);
+  const cite = (id, pid) => lues.some(([B, e]) => B.id === id && symboles(e).some((s) => s.ref?.pid === pid));
+  for (const [B, e] of lues) {
     for (const s of symboles(e)) {
       const pid = s.ref?.pid;
       if (!pid?.startsWith(AUTO) || vus.has(pid)) continue;
+      const ne = m.params[pid]?.brique; // la brique où il est né
+      if (ne && ne !== B.id && cite(ne, pid)) continue;
       vus.add(pid);
       // un nouveau paramètre réglé par l'ampleur de son terme attend que les autres aient leur valeur
       if (!m.params[pid]) apres.push([B, e, s, pid]);
@@ -281,15 +319,16 @@ export function syncParams(m, nFirst = null) {
   // un paramètre calé avant ses voisins du même terme (s et t dans s t R) est recalé une fois tous connus, s'il n'est pas sûr
   for (const [B, e, s, pid] of apres) if (!m.params[pid].sur) { delete m.params[pid]; caler(B, e, s, pid); }
 
-  function poser(pid, tex, c) {
+  function poser(pid, tex, c, brique) {
     const P = m.params[pid];
-    if (!P) m.params[pid] = { tex, ...c, auto: true };
+    if (!P) m.params[pid] = { tex, ...c, auto: true, brique };
+    else if (garder) Object.assign(P, { role: c.role, label: c.label, sur: c.sur, fixe: c.fixe, brique, memo: undefined, ...(P.albert ? { albert: c.role } : {}) });
     else if (P.role !== c.role) {
       // une autre place, un autre paramètre : nouveau calibrage, même si l'élève avait réglé l'ancien.
       // Chaque place garde son réglage : revenir à l'ancienne forme (une frappe en cours) le retrouve.
       const memo = { ...(P.memo ?? {}), ...(P.role ? { [P.role]: reglage(P) } : {}) };
-      m.params[pid] = { tex, ...c, ...(memo[c.role] ?? {}), auto: true, memo };
-    } else if (!P.albert) Object.assign(P, { label: c.label, sur: c.sur });
+      m.params[pid] = { tex, ...c, ...(memo[c.role] ?? {}), auto: true, brique, memo };
+    } else Object.assign(P, { brique }, P.albert ? {} : { label: c.label, sur: c.sur }, { fixe: c.fixe });
   }
   // une équation en cours de frappe (incomplète) garde les paramètres qu'elle nomme
   const used = usedParams(m);
@@ -347,10 +386,13 @@ export function compile(m) {
 
   // valeurs de toutes les briques ; les variables calculées lisent les grandeurs ramenées à ≥ 0 ;
   // une variable sans boucle ni formule garde sa valeur initiale (C = C_0 au départ)
+  // un stock épuisé vaut, pour les autres équations, un milliardième de son départ et non zéro : C/(e S) reste un nombre
+  const plancher = Object.fromEntries(states.filter((n) => n.kind === "stock").map((n) => [n.id, 1e-9 * Math.max(0, valeurInitiale(m, n))]));
+  const lu = (id, x) => Math.max(plancher[id] ?? 0, x);
   function valeurs(y, brut = false) {
     const v = {};
     for (const n of states) v[n.id] = brut ? y[idx[n.id]] : Math.max(0, y[idx[n.id]]);
-    const get = (r) => (r.pid ? pv(r.pid) : r.der ? 0 : brut && etat(N[r.id]) ? Math.max(0, v[r.id]) : v[r.id]);
+    const get = (r) => (r.pid ? pv(r.pid) : r.der ? 0 : etat(N[r.id]) ? lu(r.id, v[r.id]) : v[r.id]);
     for (const id of ordreAux) v[id] = formule[id] ? formule[id](get) : N[id].params.base ? pv(N[id].params.base) : 0;
     return v;
   }
@@ -358,8 +400,8 @@ export function compile(m) {
   function rhs(t, y) {
     const v = valeurs(y);
     const dy = new Float64Array(y.length), der = {};
-    const get = (r) => (r.der ? der[r.der] : r.pid ? pv(r.pid) : v[r.id]);
     for (const id of ordre) {
+      const get = (r) => (r.der ? der[r.der] : r.pid ? pv(r.pid) : r.id === id ? v[id] : r.id in idx ? lu(r.id, v[r.id]) : v[r.id]);
       // h : une petite part de la valeur initiale (ou de la bibliothèque, si l'élève a mis 0)
       const lib = N[id].lib && LIB[N[id].lib], ref = lib && (lib.init ?? lib.base)?.value;
       // (pour une variable, h infime : la règle n'agit qu'au voisinage de zéro)
@@ -375,13 +417,18 @@ export function compile(m) {
     return dy;
   }
 
-  return { y0, rhs, valeurs, bad };
+  return { y0, idx, rhs, valeurs, bad };
 }
 
-/** Simule le modèle : renvoie t, la série de chaque brique, et les briques dont l'équation est incorrecte. */
-export function simulate(m) {
+/**
+ * Simule le modèle : renvoie t, la série de chaque brique, et les briques dont l'équation est incorrecte.
+ * depart : { id → valeur } fait partir une grandeur d'une autre valeur, sans toucher à son paramètre X_0 (S_0
+ * reste le niveau d'origine dans g (S_0 - S) quand la ressource est déjà entamée).
+ */
+export function simulate(m, { depart = {}, tEnd = T_END } = {}) {
   const sys = compile(m);
-  const { t, Y } = integrate(sys.rhs, sys.y0, { tEnd: T_END, dtOut: DT_OUT });
+  for (const [id, v] of Object.entries(depart)) if (id in sys.idx) sys.y0[sys.idx[id]] = v;
+  const { t, Y } = integrate(sys.rhs, sys.y0, { tEnd, dtOut: DT_OUT });
   const series = {};
   for (const n of m.nodes) series[n.id] = new Float64Array(t.length);
   const y = new Float64Array(sys.y0.length);
@@ -417,6 +464,8 @@ export function polarites(m) {
   for (const L of m.links) {
     const B = getNode(m, L.to);
     if (B && parseNode(m, B).err) continue; // équation en cours d'écriture : on ne juge pas la flèche
+    // la boucle d'une variable la fait évoluer (dC/dt = b), même si son équation ne la cite pas
+    if (B && L.from === L.to && B.kind === "var" && (B.expr ?? "").trim() && !utilise(m, B, L.from)) { signes[L.id] = 0; continue; }
     if (!B || !utilise(m, B, L.from)) { inutiles.add(L.id); continue; }
     signes[L.id] = effet(B, L.from);
   }
@@ -470,6 +519,7 @@ export function systemTex(m, st = null) {
  * devient une flèche vers la cible de celle-ci.
  */
 export function migrer(old) {
+  if (old?.v === 7 && Array.isArray(old.nodes)) return depuis7(old);
   if (old?.v === 6 && Array.isArray(old.nodes)) return depuis6(old);
   if (old?.v !== 5 || !Array.isArray(old.nodes)) return null;
   const m = { v: 6, nodes: old.nodes.map((n) => ({ ...n, expr: "" })), links: [], params: old.params ?? {}, seq: old.seq ?? 1 };
@@ -493,12 +543,24 @@ export function migrer(old) {
  * équation sans boucle reçoit sa boucle, pour garder dX/dt.
  */
 function depuis6(old) {
-  const m = { ...old, v: VERSION, nodes: old.nodes.map((n) => ({ ...n, kind: n.kind === "aux" ? "var" : n.kind })),
+  const m = { ...old, v: 7, nodes: old.nodes.map((n) => ({ ...n, kind: n.kind === "aux" ? "var" : n.kind })),
     links: [...(old.links ?? [])], seq: old.seq ?? 1 };
   for (const n of old.nodes) {
     if (n.kind !== "var" || !(n.expr ?? "").trim() || m.links.some((L) => L.from === n.id && L.to === n.id)) continue;
     m.links.push({ id: `L${m.seq++}`, from: n.id, to: n.id });
   }
-  syncParams(m);
+  return depuis7(m);
+}
+
+/**
+ * Version 7 : la ressource s'appelait R (R est maintenant l'extraction, S la ressource), et la bibliothèque avait
+ * un prix et un coût d'extraction : ces briques restent, comme des briques créées par l'élève.
+ */
+function depuis7(old) {
+  const m = { ...JSON.parse(JSON.stringify(old)), v: VERSION };
+  for (const n of m.nodes) if (n.lib && (!LIB[n.lib] || (n.lib === "R" && n.kind !== "stock"))) n.lib = null;
+  const R = m.nodes.find((n) => n.lib === "R");
+  if (R && renommerBrique(m, R.id, "S").err) R.lib = null; // S est déjà pris : la ressource garde son nom
+  syncParams(m, null, { garder: true });
   return m;
 }

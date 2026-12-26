@@ -52,13 +52,36 @@ export function echelle(y, ghost, log = false) {
   return { lo: lo2, hi: hi2, coupe: G.some((v) => v < lo2 - 1e-9 * e || v > hi2 + 1e-9 * e) };
 }
 
+/**
+ * La durée montrée : 200 ans, sauf si une grandeur s'emballe (plus de dix mille fois son départ, et plus de 10 000) ;
+ * on s'arrête alors vers ce moment, sinon tout le reste serait écrasé contre l'axe.
+ */
+export function horizon(t, series) {
+  let j = t.length - 1;
+  for (const y of series) {
+    const seuil = 1e4 * Math.max(1, Math.abs(y[0]));
+    for (let i = 0; i < j; i++) if (!(Math.abs(y[i]) < seuil)) { j = i; break; }
+  }
+  return Math.min(t[t.length - 1], Math.max(20, Math.ceil(t[j] / 20) * 20));
+}
+
 let nClip = 0;
-export function drawChart(host, { t, y, ghost, log = false, unit = "" }) {
+// fin : la dernière année montrée ; avec : { y, nom }, une autre grandeur de même unité, en trait fin ;
+// seuil : une ligne repère (P = 1), l'échelle s'arrêtant alors à trois fois ce seuil.
+export function drawChart(host, { t, y, ghost, log = false, unit = "", fin = null, avec = null, seuil = null }) {
+  const nFin = fin ? t.findIndex((x) => x >= fin - 1e-9) + 1 || t.length : t.length;
+  if (nFin < t.length) {
+    const c = (a) => (a ? a.slice(0, nFin) : a);
+    [t, y, ghost] = [c(t), c(y), c(ghost)];
+    if (avec) avec = { ...avec, y: c(avec.y) };
+  }
   host.replaceChildren();
   const W = Math.max(260, host.clientWidth || 360), H = 190;
   const m = { l: 40, r: 6, t: 10, b: 26 };
   const iw = W - m.l - m.r, ih = H - m.t - m.b;
   let { lo, hi, coupe } = echelle(y, ghost, log);
+  if (avec) hi = Math.max(hi, Math.min(2 * hi, avec.y.reduce((a, v) => Math.max(a, v), 0)));
+  if (seuil !== null) hi = Math.min(Math.max(hi, 1.2 * seuil), 3 * seuil);
   let ticks, sy;
   if (log) {
     const l0 = Math.floor(Math.log10(lo)), l1 = Math.max(Math.ceil(Math.log10(hi)), l0 + 1);
@@ -89,18 +112,27 @@ export function drawChart(host, { t, y, ghost, log = false, unit = "" }) {
     s += `<line class="grid${v === 0 && !log ? " zero" : ""}" x1="${m.l}" x2="${W - m.r}" y1="${yy}" y2="${yy}"/>`;
     s += `<text class="tick" x="${m.l - 8}" y="${+yy + 4}" text-anchor="end">${fmtTick(v)}</text>`;
   }
-  for (const tt of [0, 50, 100, 150, 200]) {
-    const last = tt === 200;
+  for (const tt of [0, 1, 2, 3, 4].map((k) => Math.round((k * tEnd) / 4))) {
+    const last = tt === Math.round(tEnd);
     s += `<text class="tick" x="${last ? W - m.r : sx(tt)}" y="${H - 6}" text-anchor="${last ? "end" : "middle"}">${tt}${last ? " ans" : ""}</text>`;
   }
   const d = path(y);
+  const id = `cadre-${++nClip}`;
+  s += `<clipPath id="${id}"><rect x="${m.l}" y="${m.t - 2}" width="${iw}" height="${ih + 4}"/></clipPath>`;
+  if (seuil !== null) s += `<line class="seuil" x1="${m.l}" x2="${W - m.r}" y1="${sy(seuil).toFixed(1)}" y2="${sy(seuil).toFixed(1)}"/>`;
+  if (avec) {
+    s += `<path class="avec" clip-path="url(#${id})" d="${path(avec.y)}"/>`;
+    // le nom, le long de la courbe, là où elle est le plus haut dans le cadre
+    let k = 0;
+    for (let i = 0; i < avec.y.length; i++) if (avec.y[i] <= hi && avec.y[i] >= avec.y[k]) k = i;
+    const x = sx(t[k]), droite = x > W * 0.5;
+    s += `<text class="tick avec-nom" x="${x + (droite ? -8 : 8)}" y="${Math.max(m.t + 10, sy(avec.y[k]) + 4)}" text-anchor="${droite ? "end" : "start"}">${avec.nom}</text>`;
+  }
   if (ghost) {
-    const id = `cadre-${++nClip}`;
-    s += `<clipPath id="${id}"><rect x="${m.l}" y="${m.t}" width="${iw}" height="${ih}"/></clipPath>`;
     s += `<path class="ghost" clip-path="url(#${id})" d="${path(ghost)}"/>`;
     if (coupe) s += `<text class="tick fantome-note" x="${W - m.r}" y="${m.t + 10}" text-anchor="end">ancienne courbe hors cadre</text>`;
   }
-  s += `<path class="serie" d="${d}"/>`;
+  s += `<path class="serie" clip-path="url(#${id})" d="${d}"/>`;
   s += `<line class="cross" y1="${m.t}" y2="${m.t + ih}" x1="-10" x2="-10"/><circle class="dot" r="4" cx="-10" cy="-10"/>`;
   s += `<rect class="hover" x="${m.l}" y="${m.t}" width="${iw}" height="${ih}"/></svg>`;
   host.insertAdjacentHTML("beforeend", s);
